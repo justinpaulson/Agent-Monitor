@@ -1,4 +1,6 @@
-// Agent Monitor firmware — ESP32-2424S012C (ESP32-C3 + 1.28" round GC9A01 + CST816 touch).
+// Agent Monitor firmware — M5StickS3 (ESP32-S3, 1.14" 135x240 screen, two
+// buttons, built-in battery). M5Unified handles the board's display, buttons
+// and battery, so no pin numbers are needed here.
 //
 // The Mac daemon sends one JSON line over USB serial every ~2s and on every change:
 //   {"s":[["c","d","my-repo",340,48200,5,23]],"u":{"c":[3,5],"x":[9,-1]}}
@@ -7,92 +9,15 @@
 //   state: a = needs attention, w = working, d = done, i = idle
 // u: plan usage percent per agent as [week, 5-hour session]; -1 = not available
 //
-// There is one page per agent. The outer ring is how much of that agent's weekly
-// allowance is left and the ring just inside it is how much of the 5-hour
-// session is left (when the plan has one). Both start full and drain.
-// Swipe left or right to switch agent; tap to step through its sessions.
+// There is one page per agent. The two bars at the top show how much of that
+// agent's weekly and 5-hour allowance is left; both start full and drain.
+//   Button A (front): step through the agent's sessions, then back to the summary.
+//   Button B (side):  switch between Claude and Codex.
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#define LGFX_USE_V1
-#include <LovyanGFX.hpp>
+#include <M5Unified.h>
 #include "logos.h"
-
-// ---- Board wiring -----------------------------------------------------------
-static const int PIN_LCD_SCLK = 6;
-static const int PIN_LCD_MOSI = 7;
-static const int PIN_LCD_CS = 10;
-static const int PIN_LCD_DC = 2;
-static const int PIN_LCD_BL = 3;
-static const int PIN_TOUCH_SDA = 4;
-static const int PIN_TOUCH_SCL = 5;
-static const int PIN_TOUCH_INT = 0;
-static const int PIN_TOUCH_RST = 1;
-
-class Display : public lgfx::LGFX_Device {
-  lgfx::Panel_GC9A01 _panel;
-  lgfx::Bus_SPI _bus;
-  lgfx::Light_PWM _light;
-  lgfx::Touch_CST816S _touch;
-
- public:
-  Display() {
-    {
-      auto cfg = _bus.config();
-      cfg.spi_host = SPI2_HOST;
-      cfg.spi_mode = 0;
-      cfg.freq_write = 40000000;
-      cfg.spi_3wire = true;
-      cfg.use_lock = true;
-      cfg.dma_channel = SPI_DMA_CH_AUTO;
-      cfg.pin_sclk = PIN_LCD_SCLK;
-      cfg.pin_mosi = PIN_LCD_MOSI;
-      cfg.pin_miso = -1;
-      cfg.pin_dc = PIN_LCD_DC;
-      _bus.config(cfg);
-      _panel.setBus(&_bus);
-    }
-    {
-      auto cfg = _panel.config();
-      cfg.pin_cs = PIN_LCD_CS;
-      cfg.pin_rst = -1;
-      cfg.pin_busy = -1;
-      cfg.panel_width = 240;
-      cfg.panel_height = 240;
-      cfg.invert = true;
-      cfg.readable = false;
-      cfg.bus_shared = false;
-      _panel.config(cfg);
-    }
-    {
-      auto cfg = _light.config();
-      cfg.pin_bl = PIN_LCD_BL;
-      cfg.invert = false;
-      cfg.freq = 12000;
-      cfg.pwm_channel = 1;
-      _light.config(cfg);
-      _panel.setLight(&_light);
-    }
-    {
-      auto cfg = _touch.config();
-      cfg.x_min = 0;
-      cfg.x_max = 239;
-      cfg.y_min = 0;
-      cfg.y_max = 239;
-      cfg.pin_int = PIN_TOUCH_INT;
-      cfg.pin_rst = PIN_TOUCH_RST;
-      cfg.bus_shared = false;
-      cfg.i2c_port = 0;
-      cfg.i2c_addr = 0x15;
-      cfg.pin_sda = PIN_TOUCH_SDA;
-      cfg.pin_scl = PIN_TOUCH_SCL;
-      cfg.freq = 400000;
-      _touch.config(cfg);
-      _panel.setTouch(&_touch);
-    }
-    setPanel(&_panel);
-  }
-};
 
 // ---- State ------------------------------------------------------------------
 struct Session {
@@ -118,10 +43,9 @@ static const Rgb AGENT_ACCENTS[AGENT_COUNT] = {{217, 119, 87}, {25, 195, 160}};
 
 static const uint32_t LINK_TIMEOUT_MS = 10000;
 static const uint32_t DETAIL_TIMEOUT_MS = 10000;
-static const int SWIPE_MIN_PX = 40;
+static const uint32_t BATTERY_POLL_MS = 5000;
 
-static Display lcd;
-static LGFX_Sprite canvas(&lcd);
+static M5Canvas canvas(&M5.Display);
 static Session sessions[MAX_SESSIONS];
 static int sessionCount = 0;
 static int usageWeek[AGENT_COUNT] = {-1, -1};
@@ -134,24 +58,29 @@ static int detailIndex = -1;  // -1 = summary view, else index within this agent
 static uint32_t detailShownAt = 0;
 static bool hadAttention[AGENT_COUNT] = {false, false};
 
-static bool wasTouched = false;
-static int32_t touchStartX = 0, touchLastX = 0;
+static int batteryLevel = -1;  // 0..100, or -1 if the board cannot report it
+static bool batteryCharging = false;
 
 static char lineBuf[2048];
 static size_t lineLen = 0;
 static bool lineOverflow = false;
 
+// ---- Screen layout ----------------------------------------------------------
+static const int W = 135, H = 240, CX = 67, MARGIN = 8;
+
 // ---- Colours ----------------------------------------------------------------
-static const Rgb AMBER = {255, 176, 0};
-static const Rgb BLUE = {70, 150, 255};
-static const Rgb GREEN = {60, 210, 110};
-static const Rgb IDLE_GREY = {110, 110, 122};
-static const Rgb TEXT_GREY = {130, 130, 145};
-static const Rgb TRACK = {38, 38, 44};
-static const Rgb RED = {235, 70, 60};
+// Prefixed with C_ because the M5 graphics library already defines RED, GREEN, etc.
+static const Rgb C_AMBER = {255, 176, 0};
+static const Rgb C_BLUE = {70, 150, 255};
+static const Rgb C_GREEN = {60, 210, 110};
+static const Rgb C_IDLE_GREY = {110, 110, 122};
+static const Rgb C_TEXT_GREY = {130, 130, 145};
+static const Rgb C_LIGHT = {190, 190, 205};
+static const Rgb C_TRACK = {38, 38, 44};
+static const Rgb C_RED = {235, 70, 60};
 
 static uint16_t color(Rgb c, float k = 1.0f) {
-  return lcd.color565((uint8_t)(c.r * k), (uint8_t)(c.g * k), (uint8_t)(c.b * k));
+  return M5.Display.color565((uint8_t)(c.r * k), (uint8_t)(c.g * k), (uint8_t)(c.b * k));
 }
 
 // 0..1 smooth pulse with the given period.
@@ -161,10 +90,10 @@ static float pulse(uint32_t now, uint32_t periodMs) {
 
 static Rgb stateRgb(char state) {
   switch (state) {
-    case 'a': return AMBER;
-    case 'w': return BLUE;
-    case 'd': return GREEN;
-    default:  return IDLE_GREY;
+    case 'a': return C_AMBER;
+    case 'w': return C_BLUE;
+    case 'd': return C_GREEN;
+    default:  return C_IDLE_GREY;
   }
 }
 
@@ -266,39 +195,38 @@ static void readSerial() {
   }
 }
 
-// ---- Touch ------------------------------------------------------------------
-// A sideways drag switches agent; a tap steps through the agent's sessions.
-static void readTouch(uint32_t now) {
-  int32_t x, y;
-  bool touched = lcd.getTouch(&x, &y) > 0;
-  if (touched) {
-    if (!wasTouched) touchStartX = x;
-    touchLastX = x;
-  } else if (wasTouched) {
-    if (abs(touchLastX - touchStartX) >= SWIPE_MIN_PX) {
-      page = (page + 1) % AGENT_COUNT;
-      detailIndex = -1;
-    } else {
-      int count = countFor(AGENT_IDS[page]);
-      if (count > 0) {
-        detailIndex = detailIndex + 1 >= count ? -1 : detailIndex + 1;
-        detailShownAt = now;
-      }
+// ---- Buttons and battery ----------------------------------------------------
+static void readButtons(uint32_t now) {
+  if (M5.BtnB.wasPressed()) {
+    page = (page + 1) % AGENT_COUNT;
+    detailIndex = -1;
+  }
+  if (M5.BtnA.wasPressed()) {
+    int count = countFor(AGENT_IDS[page]);
+    if (count > 0) {
+      detailIndex = detailIndex + 1 >= count ? -1 : detailIndex + 1;
+      detailShownAt = now;
     }
   }
-  wasTouched = touched;
   if (detailIndex >= 0 && now - detailShownAt > DETAIL_TIMEOUT_MS) detailIndex = -1;
 }
 
-// ---- Drawing ----------------------------------------------------------------
-static const int CX = 120, CY = 120;
+static void readBattery(uint32_t now) {
+  static uint32_t lastRead = 0;
+  if (lastRead != 0 && now - lastRead < BATTERY_POLL_MS) return;
+  lastRead = now;
+  batteryLevel = M5.Power.getBatteryLevel();
+  batteryCharging = M5.Power.isCharging() == m5::Power_Class::is_charging;
+}
 
-static void centerText(const char *text, int y, const lgfx::IFont *font, uint16_t fg, float size = 1.0f) {
+// ---- Drawing ----------------------------------------------------------------
+static void drawText(const char *text, int x, int y, const lgfx::IFont *font, uint16_t fg,
+                     textdatum_t datum = middle_center, float size = 1.0f) {
   canvas.setFont(font);
   canvas.setTextSize(size);
-  canvas.setTextDatum(middle_center);
+  canvas.setTextDatum(datum);
   canvas.setTextColor(fg);
-  canvas.drawString(text, CX, y);
+  canvas.drawString(text, x, y);
 }
 
 // Draws a logo coverage map centred on (cx, cy). The background is always
@@ -313,15 +241,31 @@ static void drawLogo(const uint8_t *logo, int cx, int cy, Rgb tint) {
   }
 }
 
-// One usage ring: a dim full track with what is left of the allowance drawn
-// over it. It starts full and drains back toward 12 o'clock as usage grows.
-// A negative value means the number is not known, so only the track is drawn.
-static void usageRing(int rOuter, int rInner, int used, uint16_t fg) {
-  canvas.fillArc(CX, CY, rOuter, rInner, 0, 360, color(TRACK));
-  if (used < 0) return;
-  int left = 100 - (used > 100 ? 100 : used);
-  if (left <= 0) return;
-  canvas.fillArc(CX, CY, rOuter, rInner, -90, -90 + left * 3.6f, left <= 10 ? color(RED) : fg);
+// One usage row: a label, the percent left, and a bar that starts full and
+// drains as the allowance is used. A negative value means "not known".
+static void usageRow(const char *label, int used, int y, int height, uint16_t fg) {
+  int left = used < 0 ? -1 : 100 - (used > 100 ? 100 : used);
+  char pct[8] = "--";
+  if (left >= 0) snprintf(pct, sizeof(pct), "%d%%", left);
+  drawText(label, MARGIN, y, &fonts::Font2, color(C_TEXT_GREY), middle_left);
+  drawText(pct, W - MARGIN, y, &fonts::Font2, color(C_LIGHT), middle_right);
+
+  int barWidth = W - 2 * MARGIN;
+  canvas.fillRoundRect(MARGIN, y + 9, barWidth, height, 3, color(C_TRACK));
+  if (left > 0) {
+    int filled = barWidth * left / 100;
+    if (filled < 4) filled = 4;
+    canvas.fillRoundRect(MARGIN, y + 9, filled, height, 3, left <= 10 ? color(C_RED) : fg);
+  }
+}
+
+static void drawBattery() {
+  if (batteryLevel < 0) return;
+  int x = W - MARGIN - 22, y = 13;
+  uint16_t fg = batteryCharging ? color(C_GREEN) : batteryLevel <= 15 ? color(C_RED) : color(C_LIGHT);
+  canvas.drawRect(x, y, 20, 11, fg);
+  canvas.fillRect(x + 20, y + 3, 2, 5, fg);
+  canvas.fillRect(x + 2, y + 2, 16 * batteryLevel / 100, 7, fg);
 }
 
 static void formatDuration(int32_t seconds, char *out, size_t size) {
@@ -337,104 +281,108 @@ static void formatCount(int32_t n, char *out, size_t size) {
 }
 
 static void drawWaiting(uint32_t now) {
-  canvas.fillArc(CX, CY, 119, 115, 0, 360, color({120, 120, 140}, 0.25f + 0.5f * pulse(now, 3000)));
-  centerText("AGENT MONITOR", 100, &fonts::FreeSansBold9pt7b, color({220, 220, 230}));
-  centerText(everConnected ? "lost connection" : "waiting for Mac", 130, &fonts::FreeSans9pt7b, color(TEXT_GREY));
+  drawBattery();
+  drawText("AGENT", CX, 100, &fonts::FreeSansBold9pt7b, color({220, 220, 230}));
+  drawText("MONITOR", CX, 118, &fonts::FreeSansBold9pt7b, color({220, 220, 230}));
+  drawText(everConnected ? "lost connection" : "waiting for Mac", CX, 146, &fonts::Font2, color(C_TEXT_GREY));
+  canvas.fillRoundRect(MARGIN + 20, 164, W - 2 * MARGIN - 40, 4, 2,
+                       color({120, 120, 140}, 0.25f + 0.5f * pulse(now, 3000)));
+}
+
+// One session: its name, state, and running totals.
+static void drawDetail(const Session *s, int mine) {
+  char line[40];
+  snprintf(line, sizeof(line), "%d / %d", detailIndex + 1, mine);
+  drawText(line, CX, 116, &fonts::Font2, color(C_TEXT_GREY));
+  drawText(s->name, CX, 136, &fonts::Font2, TFT_WHITE);
+  drawText(stateWord(s->state), CX, 158, &fonts::FreeSansBold9pt7b, color(stateRgb(s->state)));
+
+  int y = 181;
+  if (s->workSeconds > 0) {
+    formatDuration(s->workSeconds, line, sizeof(line));
+    drawText(line, CX, y, &fonts::Font2, color(C_LIGHT));
+    y += 17;
+  }
+  if (s->tokens >= 0) {
+    char count[16];
+    formatCount(s->tokens, count, sizeof(count));
+    snprintf(line, sizeof(line), "%s tokens", count);
+    drawText(line, CX, y, &fonts::Font2, color(C_LIGHT));
+    y += 17;
+  }
+  if (s->toolCalls > 0) {
+    snprintf(line, sizeof(line), "%d %s  %d %s", s->filesChanged, s->filesChanged == 1 ? "file" : "files",
+             s->toolCalls, s->toolCalls == 1 ? "tool" : "tools");
+    drawText(line, CX, y, &fonts::Font2, color(C_LIGHT));
+  }
+}
+
+// The agent's most urgent state and how many of its sessions are in it.
+static void drawSummary(char agent, int mine, uint32_t now) {
+  if (mine == 0) {
+    drawText("ALL QUIET", CX, 150, &fonts::FreeSansBold9pt7b, color({150, 150, 165}));
+    drawText("no sessions", CX, 172, &fonts::Font2, color({100, 100, 115}));
+    return;
+  }
+
+  char state = 'i';
+  for (const char *p = "awd"; *p; p++) {
+    bool found = false;
+    for (int i = 0; i < mine; i++) found |= sessionFor(agent, i)->state == *p;
+    if (found) {
+      state = *p;
+      break;
+    }
+  }
+  int matching = 0;
+  const Session *first = nullptr;
+  for (int i = 0; i < mine; i++) {
+    const Session *s = sessionFor(agent, i);
+    bool same = state == 'i' ? (s->state != 'a' && s->state != 'w' && s->state != 'd') : s->state == state;
+    if (same) {
+      if (!first) first = s;
+      matching++;
+    }
+  }
+
+  // A slow, soft glow instead of a flash when something is waiting on you.
+  if (state == 'a') {
+    uint16_t glow = color(C_AMBER, 0.45f + 0.55f * pulse(now, 4000));
+    canvas.drawRoundRect(5, 108, W - 10, 110, 8, glow);
+    canvas.drawRoundRect(6, 109, W - 12, 108, 7, glow);
+  }
+
+  char number[8];
+  snprintf(number, sizeof(number), "%d", matching);
+  drawText(number, CX, 140, &fonts::FreeSansBold24pt7b, state == 'a' ? color(C_AMBER) : TFT_WHITE, middle_center, 1.1f);
+  drawText(stateWord(state), CX, 180, &fonts::FreeSansBold9pt7b, color(stateRgb(state)));
+  if (matching == 1 && first) {
+    drawText(first->name, CX, 201, &fonts::Font2, color({170, 170, 185}));
+  } else {
+    char total[24];
+    snprintf(total, sizeof(total), "%d sessions", mine);
+    drawText(total, CX, 201, &fonts::Font2, color({170, 170, 185}));
+  }
 }
 
 static void drawPage(uint32_t now) {
   char agent = AGENT_IDS[page];
   Rgb accent = AGENT_ACCENTS[page];
-  int week = usageWeek[page], session = usageSession[page];
   int mine = countFor(agent);
 
-  usageRing(119, 111, week, color(accent));
-  if (session >= 0) usageRing(107, 101, session, color(accent, 0.65f));
+  drawLogo(AGENT_LOGOS[page], MARGIN + LOGO_SIZE / 2, 19, AGENT_LOGO_COLORS[page]);
+  drawBattery();
+  usageRow("WEEK", usageWeek[page], 48, 7, color(accent));
+  if (usageSession[page] >= 0) usageRow("5 HR", usageSession[page], 78, 6, color(accent, 0.65f));
 
   const Session *detail = detailIndex >= 0 ? sessionFor(agent, detailIndex) : nullptr;
-  if (detail) {
-    char pos[16];
-    snprintf(pos, sizeof(pos), "%d / %d", detailIndex + 1, mine);
-    centerText(pos, 50, &fonts::FreeSans9pt7b, color(TEXT_GREY));
-    centerText(detail->name, 76, &fonts::FreeSansBold9pt7b, TFT_WHITE);
-    centerText(stateWord(detail->state), 98, &fonts::FreeSansBold9pt7b, color(stateRgb(detail->state)));
-
-    // Session totals: time spent working, tokens, files changed and tool calls.
-    char line[40];
-    int y = 126;
-    uint16_t statColor = color({190, 190, 205});
-    if (detail->workSeconds > 0) {
-      formatDuration(detail->workSeconds, line, sizeof(line));
-      centerText(line, y, &fonts::FreeSans9pt7b, statColor);
-      y += 22;
-    }
-    if (detail->tokens >= 0) {
-      char count[16];
-      formatCount(detail->tokens, count, sizeof(count));
-      snprintf(line, sizeof(line), "%s tokens", count);
-      centerText(line, y, &fonts::FreeSans9pt7b, statColor);
-      y += 22;
-    }
-    if (detail->toolCalls > 0) {
-      snprintf(line, sizeof(line), "%d %s   %d %s", detail->filesChanged, detail->filesChanged == 1 ? "file" : "files",
-               detail->toolCalls, detail->toolCalls == 1 ? "tool" : "tools");
-      centerText(line, y, &fonts::FreeSans9pt7b, statColor);
-    }
-  } else {
-    drawLogo(AGENT_LOGOS[page], CX, 56, AGENT_LOGO_COLORS[page]);
-    if (mine == 0) {
-      centerText("ALL QUIET", 108, &fonts::FreeSansBold9pt7b, color({150, 150, 165}));
-      centerText("no sessions", 132, &fonts::FreeSans9pt7b, color({100, 100, 115}));
-    } else {
-      // Most urgent state present, and how many of this agent's sessions are in it.
-      char state = 'i';
-      for (const char *p = "awd"; *p; p++) {
-        bool found = false;
-        for (int i = 0; i < mine; i++) found |= sessionFor(agent, i)->state == *p;
-        if (found) {
-          state = *p;
-          break;
-        }
-      }
-      int matching = 0;
-      const Session *first = nullptr;
-      for (int i = 0; i < mine; i++) {
-        const Session *s = sessionFor(agent, i);
-        bool same = state == 'i' ? (s->state != 'a' && s->state != 'w' && s->state != 'd') : s->state == state;
-        if (same) {
-          if (!first) first = s;
-          matching++;
-        }
-      }
-
-      // A slow, soft glow instead of a flash when something is waiting on you.
-      if (state == 'a') canvas.fillArc(CX, CY, 97, 94, 0, 360, color(AMBER, 0.45f + 0.55f * pulse(now, 4000)));
-
-      char number[8];
-      snprintf(number, sizeof(number), "%d", matching);
-      centerText(number, 96, &fonts::FreeSansBold24pt7b, state == 'a' ? color(AMBER) : TFT_WHITE, 1.2f);
-      centerText(stateWord(state), 134, &fonts::FreeSansBold9pt7b, color(stateRgb(state)));
-      if (matching == 1 && first) {
-        centerText(first->name, 156, &fonts::FreeSans9pt7b, color({170, 170, 185}));
-      } else {
-        char total[24];
-        snprintf(total, sizeof(total), "%d sessions", mine);
-        centerText(total, 156, &fonts::FreeSans9pt7b, color({170, 170, 185}));
-      }
-    }
-  }
-
-  char usageText[32] = "";
-  // Shown as what is left, to match the rings.
-  if (week >= 0 && session >= 0) snprintf(usageText, sizeof(usageText), "wk %d%%   5h %d%%", 100 - week, 100 - session);
-  else if (week >= 0) snprintf(usageText, sizeof(usageText), "wk %d%%", 100 - week);
-  else if (session >= 0) snprintf(usageText, sizeof(usageText), "5h %d%%", 100 - session);
-  if (usageText[0] && !detail) centerText(usageText, 181, &fonts::Font2, color(TEXT_GREY));
+  if (detail) drawDetail(detail, mine);
+  else drawSummary(agent, mine, now);
 
   // Page dots; a dot turns amber when that agent is waiting on you.
   for (int i = 0; i < AGENT_COUNT; i++) {
-    uint16_t dot = needsAttention(AGENT_IDS[i]) ? color(AMBER) : i == page ? TFT_WHITE : color({70, 70, 80});
-    canvas.fillCircle(CX - 7 + i * 14, 203, 3, dot);
+    uint16_t dot = needsAttention(AGENT_IDS[i]) ? color(C_AMBER) : i == page ? TFT_WHITE : color({70, 70, 80});
+    canvas.fillCircle(CX - 7 + i * 14, 232, 3, dot);
   }
 }
 
@@ -449,7 +397,8 @@ static void render(uint32_t now) {
       if (sessions[i].state != 'i') active = true;
     }
   }
-  lcd.setBrightness(attention ? 255 : active ? 170 : 60);
+  // Dimmer when nothing is happening, which also stretches the battery.
+  M5.Display.setBrightness(attention ? 255 : active ? 150 : 50);
 
   if (linked) drawPage(now);
   else drawWaiting(now);
@@ -458,23 +407,22 @@ static void render(uint32_t now) {
 
 // ---- Arduino entry points ---------------------------------------------------
 void setup() {
+  auto cfg = M5.config();
+  M5.begin(cfg);
   Serial.begin(115200);
-  lcd.init();
-  lcd.setRotation(0);
-  lcd.setBrightness(170);
+  M5.Display.setRotation(0);  // upright: 135 wide, 240 tall
+  M5.Display.setBrightness(150);
   canvas.setColorDepth(16);
-  if (!canvas.createSprite(240, 240)) {
-    // Not enough contiguous RAM for 16-bit colour; fall back to 8-bit.
-    canvas.setColorDepth(8);
-    canvas.createSprite(240, 240);
-  }
+  canvas.createSprite(W, H);
 }
 
 void loop() {
   static uint32_t lastFrame = 0;
   uint32_t now = millis();
+  M5.update();
   readSerial();
-  readTouch(now);
+  readButtons(now);
+  readBattery(now);
   if (now - lastFrame >= 50) {
     lastFrame = now;
     render(now);

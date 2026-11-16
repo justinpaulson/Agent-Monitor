@@ -1,24 +1,26 @@
 # Agent Monitor
 
-A small round USB desk display that shows your running Claude Code and Codex
-sessions and plan usage, and glows amber when one needs you.
+A pocket-sized desk display that shows your running Claude Code and Codex
+sessions and how much of your plan allowance is left, and glows amber when a
+session needs you.
 
-- **Outer ring:** how much of the week's plan allowance is left. It starts
-  full and drains.
-- **Inner ring:** how much of the 5-hour session allowance is left (only shown
-  on plans that have one).
-- **Centre:** the most urgent session state and how many sessions are in it.
+- **Bars at the top:** how much of the week's allowance and the 5-hour
+  session allowance is left. Both start full and drain. The 5-hour bar only
+  shows on plans that have one.
+- **Middle:** the most urgent session state and how many sessions are in it.
   Blue = working, amber with a slow glow = needs you, green = done.
-- **Swipe left or right:** switch between Claude and Codex. The display jumps
-  to an agent by itself when it starts waiting on you.
-- **Tap:** step through that agent's sessions one at a time. Each shows time
-  spent working, tokens used (not counting cache reads), files changed and
-  tool calls.
+- **Button B (side):** switch between Claude and Codex. The display jumps to
+  an agent by itself when it starts waiting on you.
+- **Button A (front):** step through that agent's sessions one at a time. Each
+  shows time spent working, tokens used (not counting cache reads), files
+  changed and tool calls.
 
 ## Hardware
 
-One ESP32-2424S012C (ESP32-C3, 1.28" round 240×240 touch display, in a case)
-and a USB-C data cable. No soldering.
+One [M5StickS3](https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit)
+and a USB-C data cable. It comes in its own case with the screen (135×240),
+two buttons and a battery built in, so there is nothing to solder, wire or
+print.
 
 ## How it works
 
@@ -41,7 +43,8 @@ Codex session files (~/.codex/sessions) ───────────┘
 
 ## Setup
 
-Flash the board (once, with it plugged in):
+Flash the device (once, with it plugged in). If the upload cannot connect,
+hold the power button until the green LED blinks, release it, and try again:
 
 ```bash
 cd firmware && pio run -t upload
