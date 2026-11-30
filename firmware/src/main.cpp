@@ -68,6 +68,11 @@ static const uint32_t BATTERY_POLL_MS = 5000;
 static const uint32_t DEMO_DELAY_MS = 15000;  // with no Mac talking to it for this long, show the demo
 static const uint32_t DEMO_SCENE_MS = 4000;
 
+// Power saving. The battery is small (250 mAh), so on battery the screen sleeps
+// when nothing is changing and the device switches itself off when no Mac is around.
+static const uint32_t SCREEN_SLEEP_MS = 45000;        // on battery: screen off after this long with no change
+static const uint32_t POWER_OFF_MS = 5 * 60 * 1000;  // on battery with no Mac for this long: switch off
+
 static M5Canvas canvas(&M5.Display);
 static Session sessions[MAX_SESSIONS];
 static int sessionCount = 0;
@@ -80,6 +85,11 @@ static int page = 0;          // index into AGENT_IDS
 static int detailIndex = -1;  // -1 = summary view, else index within this agent's sessions
 static uint32_t detailShownAt = 0;
 static bool hadAttention[AGENT_COUNT] = {false, false};
+
+static bool onBattery = false;       // running without USB power
+static uint32_t lastActivityAt = 0;  // last button press or change in what the screen shows
+static uint32_t shownSignature = 0;  // fingerprint of the sessions on screen, to spot changes
+static bool frameWanted = true;      // draw on the next pass instead of waiting for the timer
 
 static int batteryLevel = -1;  // 0..100, or -1 if the board cannot report it
 static bool batteryCharging = false;
@@ -238,6 +248,18 @@ static void handleLine(const char *line, bool fromUsb) {
   }
   sessionCount = n;
 
+  uint32_t signature = 2166136261u;
+  for (int i = 0; i < n; i++) {
+    signature = (signature ^ (uint8_t)sessions[i].agent) * 16777619u;
+    signature = (signature ^ (uint8_t)sessions[i].state) * 16777619u;
+    for (const char *c = sessions[i].name; *c; c++) signature = (signature ^ (uint8_t)*c) * 16777619u;
+  }
+  if (signature != shownSignature) {
+    shownSignature = signature;
+    lastActivityAt = millis();
+  }
+  frameWanted = true;
+
   for (int i = 0; i < AGENT_COUNT; i++) {
     const char key[2] = {AGENT_IDS[i], 0};
     usageWeek[i] = doc["u"][key][0] | -1;
@@ -288,9 +310,12 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
 };
 
 class ServerCallbacks : public NimBLEServerCallbacks {
-  void onConnect(NimBLEServer *, NimBLEConnInfo &info) override {
+  void onConnect(NimBLEServer *server, NimBLEConnInfo &info) override {
     bleConnHandle = info.getConnHandle();
     bleConnected = true;
+    // Data only arrives every couple of seconds, so ask for a relaxed link
+    // (75-150 ms between radio wake-ups) to save power.
+    server->updateConnParams(bleConnHandle, 60, 120, 2, 400);
   }
   void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int) override { bleConnected = false; }
 };
@@ -313,6 +338,8 @@ static void advertise() {
     pairing[2 + i] = (uint8_t)strtoul(byteHex, nullptr, 16);
   }
   adv->setManufacturerData(pairing, sizeof(pairing));
+  adv->setMinInterval(320);  // announce every 200-400 ms, not the default ~30 ms
+  adv->setMaxInterval(640);
   adv->start();
 }
 
@@ -343,6 +370,10 @@ static void applyPairCode(const char *code) {
 
 // ---- Buttons and battery ----------------------------------------------------
 static void readButtons(uint32_t now) {
+  if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed()) {
+    lastActivityAt = now;
+    frameWanted = true;
+  }
   if (M5.BtnB.wasPressed()) {
     page = (page + 1) % AGENT_COUNT;
     detailIndex = -1;
@@ -414,6 +445,7 @@ static void watchUsbPower(uint32_t now) {
   lastCheck = now;
 
   bool present = M5.Power.getVBUSVoltage() > 4000;
+  onBattery = !present;
   if (!known) {
     known = true;
     powered = present;
@@ -456,6 +488,8 @@ static void demoSession(int i, char agent, char state, const char *name, int32_t
 // A short loop that walks through what the display can show.
 static void showDemoScene(int scene) {
   demoHint = scene == 5;
+  lastActivityAt = millis();  // the demo keeps the screen awake
+  frameWanted = true;
   usageWeek[0] = 38;
   usageSession[0] = 55;
   usageWeek[1] = 22;
@@ -668,34 +702,71 @@ static void drawPage(uint32_t now) {
   }
 }
 
-static void render(uint32_t now) {
-  canvas.fillScreen(TFT_BLACK);
-  bool linked = everConnected && (now - lastMessageAt < LINK_TIMEOUT_MS);
+static bool isLinked(uint32_t now) { return everConnected && (now - lastMessageAt < LINK_TIMEOUT_MS); }
 
-  bool showing = linked || demoActive;
-  bool attention = false, active = false;
-  if (showing) {
-    for (int i = 0; i < sessionCount; i++) {
-      if (sessions[i].state == 'a') attention = true;
-      if (sessions[i].state != 'i') active = true;
-    }
+static bool anyAttention() {
+  for (int i = 0; i < sessionCount; i++) {
+    if (sessions[i].state == 'a') return true;
   }
-  // Dimmer when nothing is happening, which also stretches the battery.
-  M5.Display.setBrightness(attention ? 255 : active ? 150 : 50);
+  return false;
+}
 
+// Draws one frame. Returns false if the screen is asleep and nothing was drawn.
+static bool render(uint32_t now) {
+  bool linked = isLinked(now);
+  bool showing = linked || demoActive;
+  bool attention = showing && anyAttention();
+  bool active = false;
+  if (showing) {
+    for (int i = 0; i < sessionCount; i++) active |= sessions[i].state != 'i';
+  }
+
+  // On battery the screen sleeps once nothing has changed for a while. A
+  // session that needs you keeps it awake; any change or button press wakes it.
+  if (onBattery && !attention && now - lastActivityAt > SCREEN_SLEEP_MS) {
+    M5.Display.setBrightness(0);
+    return false;
+  }
+  // Dimmer when nothing is happening, and dimmer again on battery.
+  if (onBattery) M5.Display.setBrightness(attention ? 200 : active ? 70 : 30);
+  else M5.Display.setBrightness(attention ? 255 : active ? 150 : 50);
+
+  canvas.fillScreen(TFT_BLACK);
   bool hint = demoActive && !linked && demoHint;
   if (hint) drawSetupHint();
   else if (showing) drawPage(now);
   else drawWaiting(now);
   if (demoActive && !linked && !hint) drawText("DEMO", 70, 19, &fonts::Font2, color(C_AMBER));
   canvas.pushSprite(0, 0);
+  return true;
+}
+
+// On battery with no Mac in reach, switch off instead of running flat. The
+// power button turns it back on.
+static void powerOffIfAbandoned(uint32_t now) {
+  static uint32_t aloneSince = 0;
+  if (!onBattery || isLinked(now)) {
+    aloneSince = 0;
+    return;
+  }
+  if (aloneSince == 0) aloneSince = now ? now : 1;
+  uint32_t quietSince = aloneSince > lastActivityAt || demoActive ? aloneSince : lastActivityAt;
+  if (now - quietSince < POWER_OFF_MS) return;
+  M5.Display.setBrightness(0);
+  M5.Power.powerOff();
+  M5.Power.deepSleep();  // only reached if the board could not switch itself off
 }
 
 // ---- Arduino entry points ---------------------------------------------------
 void setup() {
   auto cfg = M5.config();
   cfg.serial_baudrate = 0;  // data uses the USB serial port below, not the UART
+  cfg.internal_imu = false;  // parts of the board this firmware does not use
+  cfg.internal_mic = false;
+  cfg.internal_spk = false;
+  cfg.internal_rtc = false;
   M5.begin(cfg);
+  setCpuFrequencyMhz(80);  // plenty for this job, and the lowest speed Bluetooth allows
   M5.Display.setRotation(0);  // upright: 135 wide, 240 tall
   M5.Display.setBrightness(150);
   canvas.setColorDepth(16);
@@ -732,8 +803,15 @@ void loop() {
   readBattery(now);
   watchUsbPower(now);
   updateDemo(now);
-  if (now - lastFrame >= 50) {
+  powerOffIfAbandoned(now);
+
+  // Redraw quickly only while something is animating (the "needs you" glow or
+  // the waiting screen); otherwise twice a second, or at once when data changes.
+  bool animating = !(isLinked(now) || demoActive) || anyAttention();
+  if (frameWanted || now - lastFrame >= (animating ? 100u : 500u)) {
     lastFrame = now;
+    frameWanted = false;
     render(now);
   }
+  delay(10);  // lets the processor idle between passes instead of spinning
 }

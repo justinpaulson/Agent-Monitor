@@ -7,7 +7,7 @@
 // documented and may change; every failure here is non-fatal and just leaves
 // the usage rings empty.
 //
-// Two logins are tried, in order:
+// Two logins are tried, in order (if Anthropic refuses one, the other is used):
 //   1. The monitor's own long-lived token, saved by bin/claude-login.mjs
 //      (made with `claude setup-token`; lasts a year, can be revoked).
 //   2. Claude Code's own login. That one is short-lived and only renewed while
@@ -33,7 +33,25 @@ const REQUEST_TIMEOUT_MS = 8000;
 // Resolves to { week, session } (each { pct, resetsAt } or null), or throws an
 // Error whose message is safe to log.
 export async function fetchClaudeUsage() {
-  const token = await readAccessToken();
+  const logins = await availableLogins();
+  if (!logins.length) throw new Error('no usable Claude login; run: node bin/claude-login.mjs');
+
+  // Try each login in turn. One that Anthropic refuses outright (not signed in,
+  // or not allowed to read usage) is skipped; any other failure ends the attempt.
+  let refused;
+  for (const login of logins) {
+    try {
+      return { ...(await requestUsage(login.token)), source: login.source };
+    } catch (err) {
+      if (err.status !== 401 && err.status !== 403) throw err;
+      refused = new Error(`${login.source} was refused (${err.status})`);
+      refused.status = err.status;
+    }
+  }
+  throw refused;
+}
+
+async function requestUsage(token) {
   let response;
   try {
     response = await fetch(USAGE_URL, {
@@ -50,6 +68,9 @@ export async function fetchClaudeUsage() {
   if (!response.ok) {
     const error = new Error(`Anthropic answered ${response.status}`);
     error.status = response.status;
+    // How long Anthropic asks us to wait, when it says.
+    const wait = Number(response.headers.get('retry-after'));
+    if (Number.isFinite(wait) && wait > 0) error.retryAfterMs = wait * 1000;
     throw error;
   }
   return parseUsage(await response.json());
@@ -70,23 +91,21 @@ function toEpochSeconds(value) {
   return Number.isFinite(ms) ? Math.round(ms / 1000) : 0;
 }
 
-async function readAccessToken() {
+// The logins that could work right now, most durable first.
+async function availableLogins() {
+  const logins = [];
   const own = await readKeychain(OWN_KEYCHAIN_SERVICE);
-  if (own) return own;
+  if (own) logins.push({ source: 'saved token', token: own });
 
   const raw = (await readKeychain(CLAUDE_CODE_KEYCHAIN_SERVICE)) ?? readCredentialsFile();
-  if (!raw) throw new Error('no Claude login found; run: node bin/claude-login.mjs');
-  let oauth;
   try {
-    oauth = JSON.parse(raw).claudeAiOauth;
+    const oauth = raw && JSON.parse(raw).claudeAiOauth;
+    const expired = oauth?.expiresAt && oauth.expiresAt < Date.now();
+    if (oauth?.accessToken && !expired) logins.push({ source: 'Claude Code login', token: oauth.accessToken });
   } catch {
-    throw new Error('Claude login could not be read');
+    // Unreadable credentials are treated as absent.
   }
-  if (!oauth?.accessToken) throw new Error('Claude login has no subscription token');
-  if (oauth.expiresAt && oauth.expiresAt < Date.now()) {
-    throw new Error('Claude Code login has expired; run: node bin/claude-login.mjs');
-  }
-  return oauth.accessToken;
+  return logins;
 }
 
 function readKeychain(service) {

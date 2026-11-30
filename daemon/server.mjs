@@ -19,6 +19,8 @@
 
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SessionStore } from './state.mjs';
 import { UsageStore, fromClaudeStatusline, readCodexUsage } from './usage.mjs';
@@ -30,8 +32,9 @@ import { pairCode, BLE_NAME_PREFIX } from './pairing.mjs';
 const PORT = Number(process.env.AGENT_MONITOR_HTTP_PORT || 47800);
 const HEARTBEAT_MS = 2000;
 const CODEX_USAGE_POLL_MS = 60 * 1000;
-const CLAUDE_USAGE_POLL_MS = 2 * 60 * 1000;
-const CLAUDE_USAGE_MIN_GAP_MS = 30 * 1000;
+// Anthropic's usage service refuses callers that ask often, so ask rarely.
+const CLAUDE_USAGE_POLL_MS = 5 * 60 * 1000;
+const CLAUDE_USAGE_MIN_GAP_MS = 3 * 60 * 1000;
 const CLAUDE_USAGE_BACKOFF_MS = 15 * 60 * 1000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const SIM_PAGE = fileURLToPath(new URL('./sim.html', import.meta.url));
@@ -39,6 +42,27 @@ const SIM_PAGE = fileURLToPath(new URL('./sim.html', import.meta.url));
 const log = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
 const sessions = new SessionStore();
 const usage = new UsageStore();
+
+// The last Claude usage reading is kept on disk, so a restart shows it straight
+// away without asking Anthropic again.
+const USAGE_CACHE = path.join(os.homedir(), '.agent-monitor', 'claude-usage.json');
+let claudeUsageFetchedAt = 0;
+try {
+  const saved = JSON.parse(fs.readFileSync(USAGE_CACHE, 'utf8'));
+  usage.set('claude', saved.windows);
+  claudeUsageFetchedAt = saved.fetchedAt || 0;
+} catch {
+  // No saved reading yet.
+}
+function saveClaudeUsage(windows) {
+  claudeUsageFetchedAt = Date.now();
+  try {
+    fs.mkdirSync(path.dirname(USAGE_CACHE), { recursive: true });
+    fs.writeFileSync(USAGE_CACHE, JSON.stringify({ fetchedAt: claudeUsageFetchedAt, windows }));
+  } catch {
+    // Not being able to save only costs one extra request after a restart.
+  }
+}
 const serial = new SerialLink({ log });
 
 const PAIR_CODE = pairCode();
@@ -76,25 +100,30 @@ async function refreshTokens(key) {
 // AGENT_MONITOR_CLAUDE_USAGE=off disables it (the status line still works).
 const claudeUsageEnabled = process.env.AGENT_MONITOR_CLAUDE_USAGE !== 'off';
 let claudeUsagePinned = false;
-let claudeUsageNextAt = 0;
+// A reading saved recently enough counts, so restarts do not each cost a request.
+let claudeUsageNextAt = claudeUsageFetchedAt + CLAUDE_USAGE_MIN_GAP_MS;
 let claudeUsageLastError = null;
+let claudeUsageSource = null;
 async function refreshClaudeUsage() {
   if (!claudeUsageEnabled || claudeUsagePinned || Date.now() < claudeUsageNextAt) return;
   claudeUsageNextAt = Date.now() + CLAUDE_USAGE_MIN_GAP_MS;
   try {
-    const windows = await fetchClaudeUsage();
-    if (claudeUsageLastError) log('claude usage: working again');
+    const { source, ...windows } = await fetchClaudeUsage();
+    if (claudeUsageLastError || source !== claudeUsageSource) log(`claude usage: working, using the ${source}`);
     claudeUsageLastError = null;
+    claudeUsageSource = source;
+    saveClaudeUsage(windows);
     if (usage.set('claude', windows)) {
       log(`claude usage -> ${JSON.stringify(usage.wire().c)}`);
       push();
     }
   } catch (err) {
-    // Log each distinct problem once, and ease off when Anthropic says no.
+    // Log each distinct problem once, and ease off when Anthropic says no. The
+    // last reading stays on the display in the meantime.
     if (err.message !== claudeUsageLastError) log(`claude usage unavailable: ${err.message}`);
     claudeUsageLastError = err.message;
     if (err.status === 401 || err.status === 403 || err.status === 429) {
-      claudeUsageNextAt = Date.now() + CLAUDE_USAGE_BACKOFF_MS;
+      claudeUsageNextAt = Date.now() + Math.max(err.retryAfterMs || 0, CLAUDE_USAGE_BACKOFF_MS);
     }
   }
 }

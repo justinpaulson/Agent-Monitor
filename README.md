@@ -18,6 +18,17 @@ session needs you.
 With no Mac sending it data for 15 seconds, the display plays a short demo
 (marked "DEMO") so it looks alive straight out of the box.
 
+## Battery
+
+The battery is small (250 mAh), so the device looks after it:
+
+- On battery the screen dims, and sleeps after 45 seconds with no change. A
+  session changing state or a button press wakes it; a session that needs you
+  keeps it awake.
+- On battery with no Mac in reach for five minutes, it switches itself off.
+  The power button on the side turns it back on.
+- Plugged in, it stays on.
+
 ## Hardware
 
 One [M5StickS3](https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit)
