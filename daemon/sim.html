@@ -45,6 +45,7 @@ const ctx = canvas.getContext('2d');
 ctx.scale(2, 2);
 const W = 135, H = 240, CX = 67, MARGIN = 8;
 const AGENTS = ['c', 'x'];
+const PAGE_COUNT = AGENTS.length + 1; // one page per agent, then the status page
 const ACCENT = { c: [217, 119, 87], x: [25, 195, 160] };
 // Agent logos as SVG outlines on a 24x24 grid (from the Simple Icons set).
 // The firmware uses bitmaps made from these by exportLogoHeader() below.
@@ -62,6 +63,7 @@ let sessions = [], usage = { c: [-1, -1], x: [-1, -1] };
 let lastMessageAt = 0, everConnected = false;
 let page = 0, detailIndex = -1, detailShownAt = 0;
 let hadAttention = { c: false, x: false };
+let hooksSeen = [0, 0], deviceAttached = false, helperAttached = false, pairCode = '';
 let demoActive = false, demoScene = -1, unlinkedSince = 0;
 const DEMO_DELAY_MS = 15000, DEMO_SCENE_MS = 4000;
 const battery = { level: 82, charging: true }; // the real device reads its own battery
@@ -167,7 +169,55 @@ function drawBattery() {
   if (powered) drawBolt(x + 10, y + 5.500, 5, '#fff');
 }
 
+// Dots along the bottom: one per agent (amber when it is waiting on you), then
+// a smaller one for the status page.
+function drawPageDots() {
+  const x = CX - 7 * (PAGE_COUNT - 1);
+  for (let i = 0; i < PAGE_COUNT; i++) {
+    const waiting = i < AGENTS.length && needsAttention(AGENTS[i]);
+    ctx.beginPath();
+    ctx.arc(x + i * 14, 232, i < AGENTS.length ? 3 : 2, 0, 2 * Math.PI);
+    ctx.fillStyle = waiting ? rgb(STATE_RGB.a) : i === page ? '#fff' : rgb([70, 70, 80]);
+    ctx.fill();
+  }
+}
+
+// The third page: the state of the device and its links. The simulator has no
+// real device, so the hardware rows show what a plugged-in device would.
+function drawStatusPage() {
+  const green = rgb(STATE_RGB.d), amber = rgb(STATE_RGB.a), grey = rgb(GREY), blue = rgb(STATE_RGB.w);
+  const row = (y, label, value, color) => {
+    text(label, MARGIN, y, SMALL, grey, 'left');
+    text(value, W - MARGIN, y, SMALL, color, 'right');
+  };
+  const agentRow = (i, label, y) => {
+    const known = usage[AGENTS[i]].some((v) => v >= 0);
+    if (hooksSeen[i] && known) row(y, label, 'OK', green);
+    else if (hooksSeen[i]) row(y, label, 'no usage', amber);
+    else if (known) row(y, label, 'no hooks', amber);
+    else row(y, label, 'not set up', grey);
+  };
+  text('STATUS', MARGIN, 19, BOLD, '#fff', 'left');
+  drawBattery();
+  let y = 48;
+  const step = 20;
+  row(y, 'Battery', `${battery.level}%`, '#fff');
+  row(y += step, 'Power', battery.charging ? 'charging' : 'battery', battery.charging ? green : '#fff');
+  row(y += step, 'Mac', 'connected', green);
+  row(y += step, 'USB', deviceAttached ? 'data' : 'power only', deviceAttached ? green : grey);
+  row(y += step, 'Bluetooth', helperAttached ? 'waiting' : 'off', grey);
+  row(y += step, 'Paired', pairCode || 'no', pairCode ? '#fff' : amber);
+  agentRow(0, 'Claude', y += step);
+  agentRow(1, 'Codex', y += step);
+  row(y += step, 'Firmware', 'simulator', grey);
+}
+
 function drawPage(now) {
+  if (page >= AGENTS.length) {
+    drawStatusPage();
+    drawPageDots();
+    return;
+  }
   const agent = AGENTS[page], accent = ACCENT[agent];
   const [week, session] = usage[agent];
   const mine = forAgent(agent);
@@ -208,13 +258,7 @@ function drawPage(now) {
     text(matching.length === 1 ? matching[0][2] : `${mine.length} sessions`, CX, 201, SMALL, rgb([170, 170, 185]));
   }
 
-  // Page dots; a dot turns amber when that agent is waiting on you.
-  AGENTS.forEach((a, i) => {
-    ctx.beginPath();
-    ctx.arc(CX - 7 + i * 14, 232, 3, 0, 2 * Math.PI);
-    ctx.fillStyle = needsAttention(a) ? rgb(STATE_RGB.a) : i === page ? '#fff' : rgb([70, 70, 80]);
-    ctx.fill();
-  });
+  drawPageDots();
 }
 
 // Demo mode: sample data shown while nothing is connected (in the simulator,
@@ -276,12 +320,12 @@ function render() {
 
 // Button B: switch agent.
 function switchPage() {
-  page = (page + 1) % AGENTS.length;
+  page = (page + 1) % PAGE_COUNT;
   detailIndex = -1;
 }
 // Button A: step through this agent's sessions, then back to the summary.
 function nextSession() {
-  const count = forAgent(AGENTS[page]).length;
+  const count = page < AGENTS.length ? forAgent(AGENTS[page]).length : 0;
   if (!count) return;
   detailIndex = detailIndex + 1 >= count ? -1 : detailIndex + 1;
   detailShownAt = performance.now();
@@ -292,7 +336,7 @@ function nextSession() {
 function followAttention() {
   AGENTS.forEach((a, i) => {
     const now = needsAttention(a);
-    if (now && !hadAttention[a] && !needsAttention(AGENTS[page])) {
+    if (now && !hadAttention[a] && !(page < AGENTS.length && needsAttention(AGENTS[page]))) {
       page = i;
       detailIndex = -1;
     }
@@ -316,7 +360,10 @@ async function poll() {
     lastMessageAt = performance.now();
     everConnected = true;
     followAttention();
-    if (detailIndex >= forAgent(AGENTS[page]).length) detailIndex = -1;
+    hooksSeen = data.wire.h || [0, 0];
+    deviceAttached = Boolean(data.device);
+    helperAttached = Boolean(data.bluetoothHelper);
+    if (page < AGENTS.length && detailIndex >= forAgent(AGENTS[page]).length) detailIndex = -1;
     document.getElementById('status').textContent =
       data.device ? `Device connected: ${data.device}` : 'No device connected (simulator only)';
   } catch {
@@ -325,6 +372,7 @@ async function poll() {
 }
 setInterval(poll, 500);
 poll();
+fetch('/ble-config').then((r) => r.json()).then((c) => { pairCode = c.name.split('-').pop(); }).catch(() => {});
 
 // Demo buttons post fake hook events and usage numbers.
 let demoCount = 0, demoIds = [];

@@ -9,14 +9,19 @@ session needs you.
   shows on plans that have one.
 - **Middle:** the most urgent session state and how many sessions are in it.
   Blue = working, amber with a slow glow = needs you, green = done.
-- **Button B (side):** switch between Claude and Codex. The display jumps to
-  an agent by itself when it starts waiting on you.
+- **Button B (side):** step through the Claude page, the Codex page and a
+  status page. The display jumps to an agent by itself when it starts waiting
+  on you.
+- **Status page:** battery and power, whether the Mac is sending data and by
+  which route (USB or Bluetooth), the pairing code, whether each agent's hooks
+  and usage are arriving, and the firmware version.
 - **Button A (front):** step through that agent's sessions one at a time. Each
   shows time spent working, tokens used (not counting cache reads), files
   changed and tool calls.
 
-With no Mac sending it data for 15 seconds, the display plays a short demo
-(marked "DEMO") so it looks alive straight out of the box.
+Until it has been set up, the display plays a short demo (marked "DEMO"),
+opening with how to set it up, so it looks alive straight out of the box. Once
+paired, it plays the demo after 15 seconds with no Mac.
 
 ## Battery
 

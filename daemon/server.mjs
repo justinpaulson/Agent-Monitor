@@ -10,6 +10,7 @@
 //
 //   s: sessions, each [agent, state, name, workSeconds, tokens, filesChanged, toolCalls]
 //   u: usage percent per agent as [week, 5-hour session]; -1 = not available
+//   h: whether each agent's hooks have reported in recently, as [claude, codex]
 //
 //   GET  /        on-screen simulator of the device
 //   GET  /state   current state as JSON
@@ -75,7 +76,32 @@ const serial = new SerialLink({ log });
 const PAIR_CODE = pairCode();
 const streams = new Set(); // open GET /stream responses (the Bluetooth helper)
 
-const wire = () => ({ s: sessions.wire(), u: usage.wire() });
+// When each agent's hooks last reported in, kept on disk so a restart does not
+// make the display's status page claim the hooks are missing.
+const HOOKS_SEEN_FILE = path.join(os.homedir(), '.agent-monitor', 'hooks-seen.json');
+const HOOKS_RECENT_MS = 7 * 24 * 60 * 60 * 1000;
+let hooksSeen = { claude: 0, codex: 0 };
+let hooksSeenSavedAt = 0;
+try {
+  hooksSeen = { ...hooksSeen, ...JSON.parse(fs.readFileSync(HOOKS_SEEN_FILE, 'utf8')) };
+} catch {
+  // Nothing recorded yet.
+}
+function noteHookEvent(agent) {
+  hooksSeen[agent] = Date.now();
+  if (Date.now() - hooksSeenSavedAt < 60 * 1000) return;
+  hooksSeenSavedAt = Date.now();
+  try {
+    fs.mkdirSync(path.dirname(HOOKS_SEEN_FILE), { recursive: true });
+    fs.writeFileSync(HOOKS_SEEN_FILE, JSON.stringify(hooksSeen));
+  } catch {
+    // Only affects what the status page says after a restart.
+  }
+}
+const hooksRecent = (agent) => (Date.now() - hooksSeen[agent] < HOOKS_RECENT_MS ? 1 : 0);
+
+// h: whether each agent's hooks have reported in recently, as [claude, codex].
+const wire = () => ({ s: sessions.wire(), u: usage.wire(), h: [hooksRecent('claude'), hooksRecent('codex')] });
 // "k" is the Bluetooth pairing code; the device only accepts it over USB.
 const wireLine = () => JSON.stringify({ ...wire(), k: PAIR_CODE }) + '\n';
 const push = () => {
@@ -178,6 +204,7 @@ const server = http.createServer((req, res) => {
       const key = `${agent}:${event.session_id}`;
       const known = Boolean(sessions.get(key));
       const type = event.hook_event_name || event.type;
+      noteHookEvent(agent);
       if (sessions.apply(agent, event)) {
         log(`${agent} ${type} -> ${JSON.stringify(sessions.wire())}`);
         push();

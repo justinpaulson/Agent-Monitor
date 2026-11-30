@@ -56,7 +56,10 @@ struct Rgb {
 };
 
 static const int MAX_SESSIONS = 12;
+static const char *FIRMWARE_VERSION = "1.1";
+
 static const int AGENT_COUNT = 2;
+static const int PAGE_COUNT = AGENT_COUNT + 1;  // one page per agent, then the status page
 static const char AGENT_IDS[AGENT_COUNT] = {'c', 'x'};
 static const uint8_t *AGENT_LOGOS[AGENT_COUNT] = {LOGO_CLAUDE, LOGO_CODEX};
 static const Rgb AGENT_LOGO_COLORS[AGENT_COUNT] = {{217, 119, 87}, {255, 255, 255}};
@@ -78,10 +81,12 @@ static Session sessions[MAX_SESSIONS];
 static int sessionCount = 0;
 static int usageWeek[AGENT_COUNT] = {-1, -1};
 static int usageSession[AGENT_COUNT] = {-1, -1};
+static bool hooksSeen[AGENT_COUNT] = {false, false};  // has the Mac heard from this agent's hooks lately
+static uint32_t lastUsbLineAt = 0, lastBleLineAt = 0;  // when data last arrived each way (0 = never)
 static uint32_t lastMessageAt = 0;
 static bool everConnected = false;
 
-static int page = 0;          // index into AGENT_IDS
+static int page = 0;          // 0..AGENT_COUNT-1 = an agent's page, AGENT_COUNT = the status page
 static int detailIndex = -1;  // -1 = summary view, else index within this agent's sessions
 static uint32_t detailShownAt = 0;
 static bool hadAttention[AGENT_COUNT] = {false, false};
@@ -175,6 +180,9 @@ static const char *stateWord(char state) {
 }
 
 // ---- Session helpers --------------------------------------------------------
+// The agent whose page is showing, or 0 on the status page (which matches no session).
+static char currentAgent() { return page < AGENT_COUNT ? AGENT_IDS[page] : 0; }
+
 static int countFor(char agent) {
   int n = 0;
   for (int i = 0; i < sessionCount; i++) n += sessions[i].agent == agent;
@@ -201,7 +209,7 @@ static bool needsAttention(char agent) {
 static void followAttention() {
   for (int i = 0; i < AGENT_COUNT; i++) {
     bool now = needsAttention(AGENT_IDS[i]);
-    if (now && !hadAttention[i] && !needsAttention(AGENT_IDS[page])) {
+    if (now && !hadAttention[i] && !needsAttention(currentAgent())) {
       page = i;
       detailIndex = -1;
     }
@@ -272,12 +280,15 @@ static void handleLine(const char *line, bool fromUsb) {
     const char key[2] = {AGENT_IDS[i], 0};
     usageWeek[i] = doc["u"][key][0] | -1;
     usageSession[i] = doc["u"][key][1] | -1;
+    hooksSeen[i] = (doc["h"][i] | 0) != 0;
   }
+  if (fromUsb) lastUsbLineAt = tick ? tick : 1;
+  else lastBleLineAt = tick ? tick : 1;
 
   lastMessageAt = tick;
   everConnected = true;
   followAttention();
-  if (detailIndex >= countFor(AGENT_IDS[page])) detailIndex = -1;
+  if (detailIndex >= countFor(currentAgent())) detailIndex = -1;
 }
 
 static void feed(LineReader &reader, char c, bool fromUsb) {
@@ -383,11 +394,11 @@ static void readButtons(uint32_t now) {
     frameWanted = true;
   }
   if (M5.BtnB.wasPressed()) {
-    page = (page + 1) % AGENT_COUNT;
+    page = (page + 1) % PAGE_COUNT;
     detailIndex = -1;
   }
   if (M5.BtnA.wasPressed()) {
-    int count = countFor(AGENT_IDS[page]);
+    int count = countFor(currentAgent());
     if (count > 0) {
       detailIndex = detailIndex + 1 >= count ? -1 : detailIndex + 1;
       detailShownAt = now;
@@ -525,11 +536,19 @@ static void updateDemo(uint32_t now) {
     return;
   }
   if (unlinkedSince == 0) unlinkedSince = now ? now : 1;
-  if (now - unlinkedSince < DEMO_DELAY_MS) return;
+  // A paired device waits a little first, in case its Mac is about to answer.
+  // An unpaired one has no Mac to wait for, so it starts the demo at once,
+  // opening with the extra scene that says how to set it up.
+  uint32_t delayMs = pairCode[0] ? DEMO_DELAY_MS : 0;
+  if (now - unlinkedSince < delayMs) return;
+  // While someone is looking at the status page, leave it alone.
+  if (page >= AGENT_COUNT && now - lastActivityAt < 30000) {
+    demoActive = false;
+    return;
+  }
 
-  // An unpaired device adds a sixth scene telling people how to set it up.
-  int scenes = pairCode[0] ? 5 : 6;
-  int scene = ((now - unlinkedSince - DEMO_DELAY_MS) / DEMO_SCENE_MS) % scenes;
+  uint32_t step = (now - unlinkedSince - delayMs) / DEMO_SCENE_MS;
+  int scene = pairCode[0] ? step % 5 : (step + 5) % 6;
   if (!demoActive || scene != demoScene) {
     demoActive = true;
     demoScene = scene;
@@ -724,7 +743,71 @@ static void drawSummary(char agent, int mine, uint32_t now) {
   }
 }
 
+// Dots along the bottom: one per agent (amber when it is waiting on you), then
+// a smaller one for the status page.
+static void drawPageDots() {
+  int x = CX - 7 * (PAGE_COUNT - 1);
+  for (int i = 0; i < PAGE_COUNT; i++) {
+    bool waiting = i < AGENT_COUNT && needsAttention(AGENT_IDS[i]);
+    uint16_t dot = waiting ? color(C_AMBER) : i == page ? TFT_WHITE : color({70, 70, 80});
+    canvas.fillCircle(x + i * 14, 232, i < AGENT_COUNT ? 3 : 2, dot);
+  }
+}
+
+static void statusRow(int y, const char *label, const char *value, uint16_t fg) {
+  drawText(label, MARGIN, y, &fonts::Font2, color(C_TEXT_GREY), middle_left);
+  drawText(value, W - MARGIN, y, &fonts::Font2, fg, middle_right);
+}
+
+// How an agent is doing: its hooks reach the Mac, and its usage is known.
+static void agentStatus(int i, const char *label, int y, bool linked) {
+  uint16_t grey = color(C_TEXT_GREY);
+  if (!linked) return statusRow(y, label, "-", grey);
+  bool usage = usageWeek[i] >= 0 || usageSession[i] >= 0;
+  if (hooksSeen[i] && usage) statusRow(y, label, "OK", color(C_GREEN));
+  else if (hooksSeen[i]) statusRow(y, label, "no usage", color(C_AMBER));
+  else if (usage) statusRow(y, label, "no hooks", color(C_AMBER));
+  else statusRow(y, label, "not set up", grey);
+}
+
+static bool isLinked(uint32_t now);
+
+// The third page: the state of the device and its links, for troubleshooting.
+static void drawStatusPage(uint32_t now) {
+  uint16_t grey = color(C_TEXT_GREY), green = color(C_GREEN), amber = color(C_AMBER);
+  bool linked = isLinked(now);
+  bool usbData = lastUsbLineAt && now - lastUsbLineAt < LINK_TIMEOUT_MS;
+  bool bleData = lastBleLineAt && now - lastBleLineAt < LINK_TIMEOUT_MS;
+  char text[16];
+
+  drawText("STATUS", MARGIN, 19, &fonts::FreeSansBold9pt7b, TFT_WHITE, middle_left);
+  drawBattery();
+
+  int y = 48;
+  const int step = 20;
+  if (batteryLevel >= 0) {
+    snprintf(text, sizeof(text), "%d%%", batteryLevel);
+    statusRow(y, "Battery", text, batteryLevel <= 15 ? color(C_RED) : TFT_WHITE);
+  } else {
+    statusRow(y, "Battery", "-", grey);
+  }
+  statusRow(y += step, "Power", onBattery ? "battery" : batteryCharging ? "charging" : "USB", onBattery ? TFT_WHITE : green);
+  statusRow(y += step, "Mac", linked ? "connected" : "no data", linked ? green : amber);
+  statusRow(y += step, "USB", usbData ? "data" : onBattery ? "-" : "power only", usbData ? green : grey);
+  statusRow(y += step, "Bluetooth", bleData ? "data" : bleConnected ? "linked" : pairCode[0] ? "waiting" : "off",
+            bleData || bleConnected ? color(C_BLUE) : grey);
+  statusRow(y += step, "Paired", pairCode[0] ? pairCode : "no", pairCode[0] ? TFT_WHITE : amber);
+  agentStatus(0, "Claude", y += step, linked);
+  agentStatus(1, "Codex", y += step, linked);
+  statusRow(y += step, "Firmware", FIRMWARE_VERSION, grey);
+}
+
 static void drawPage(uint32_t now) {
+  if (page >= AGENT_COUNT) {
+    drawStatusPage(now);
+    drawPageDots();
+    return;
+  }
   char agent = AGENT_IDS[page];
   Rgb accent = AGENT_ACCENTS[page];
   int mine = countFor(agent);
@@ -737,12 +820,7 @@ static void drawPage(uint32_t now) {
   const Session *detail = detailIndex >= 0 ? sessionFor(agent, detailIndex) : nullptr;
   if (detail) drawDetail(detail, mine);
   else drawSummary(agent, mine, now);
-
-  // Page dots; a dot turns amber when that agent is waiting on you.
-  for (int i = 0; i < AGENT_COUNT; i++) {
-    uint16_t dot = needsAttention(AGENT_IDS[i]) ? color(C_AMBER) : i == page ? TFT_WHITE : color({70, 70, 80});
-    canvas.fillCircle(CX - 7 + i * 14, 232, 3, dot);
-  }
+  drawPageDots();
 }
 
 static bool isLinked(uint32_t now) { return everConnected && (now - lastMessageAt < LINK_TIMEOUT_MS); }
@@ -781,8 +859,9 @@ static bool render(uint32_t now) {
     return true;
   }
   bool hint = demoActive && !linked && demoHint;
+  bool status = page >= AGENT_COUNT && !demoActive;  // works with no Mac too
   if (hint) drawSetupHint();
-  else if (showing) drawPage(now);
+  else if (showing || status) drawPage(now);
   else drawWaiting(now);
   if (demoActive && !linked && !hint) drawText("DEMO", 70, 19, &fonts::Font2, color(C_AMBER));
   canvas.pushSprite(0, 0);
