@@ -103,15 +103,13 @@ let claudeUsagePinned = false;
 // A reading saved recently enough counts, so restarts do not each cost a request.
 let claudeUsageNextAt = claudeUsageFetchedAt + CLAUDE_USAGE_MIN_GAP_MS;
 let claudeUsageLastError = null;
-let claudeUsageSource = null;
 async function refreshClaudeUsage() {
   if (!claudeUsageEnabled || claudeUsagePinned || Date.now() < claudeUsageNextAt) return;
   claudeUsageNextAt = Date.now() + CLAUDE_USAGE_MIN_GAP_MS;
   try {
-    const { source, ...windows } = await fetchClaudeUsage();
-    if (claudeUsageLastError || source !== claudeUsageSource) log(`claude usage: working, using the ${source}`);
+    const windows = await fetchClaudeUsage();
+    if (claudeUsageLastError) log('claude usage: working again');
     claudeUsageLastError = null;
-    claudeUsageSource = source;
     saveClaudeUsage(windows);
     if (usage.set('claude', windows)) {
       log(`claude usage -> ${JSON.stringify(usage.wire().c)}`);

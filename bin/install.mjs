@@ -170,6 +170,18 @@ function buildBluetoothHelper() {
   }
 }
 
+// Earlier versions saved a Claude token that turned out not to be usable for
+// reading usage. Remove it so it is not left lying in the Keychain.
+function removeOldClaudeToken() {
+  if (dryRun || process.platform !== 'darwin') return;
+  try {
+    execFileSync('security', ['delete-generic-password', '-s', 'agent-monitor-claude-token'], { stdio: 'ignore' });
+    console.log('- removed an unused Claude token saved by an earlier version');
+  } catch {
+    // Nothing to remove.
+  }
+}
+
 function updateJobs() {
   if (process.platform !== 'darwin') {
     console.log(`- daemon: auto-start is macOS only; run "node ${SERVER}" yourself`);
@@ -184,8 +196,10 @@ console.log(`${dryRun ? '[dry run] ' : ''}${uninstall ? 'Uninstalling' : 'Instal
 if (!dryRun) [NOTIFY, STATUSLINE].forEach((f) => fs.chmodSync(f, 0o755));
 TARGETS.forEach(updateHooks);
 updateJobs();
+removeOldClaudeToken();
 if (!uninstall) {
   console.log('\nDone. New Claude Code and Codex sessions will appear on the display.');
   console.log('If macOS asks to let "Agent Monitor Bluetooth" use Bluetooth, allow it.');
+  console.log('Codex asks before running new hooks: in Codex, run /hooks and approve the Agent Monitor entries.');
   console.log('A preview of the display is at http://127.0.0.1:47800');
 }

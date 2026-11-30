@@ -48,10 +48,12 @@ Codex session files (~/.codex/sessions) ───────────┘    
 - `daemon/` tracks session state and writes one JSON line to the device on
   every change and every 2 seconds, e.g.
   `{"s":[["c","d","my-repo",340,48200,5,23]],"u":{"c":[3,5],"x":[9,-1]}}`.
-- Claude's usage percentages only exist in the status line payload, so
-  `hooks/statusline.sh` wraps your status line command: it forwards the
-  payload, then runs your original command unchanged. They appear for
-  Pro/Max subscribers after the first reply in a session.
+- Claude's usage percentages come from two places. The daemon asks Anthropic
+  using the login Claude Code keeps in the Keychain, at most every few
+  minutes. And `hooks/statusline.sh` wraps your status line command, since
+  terminal sessions report usage there: it forwards the payload, then runs
+  your original command unchanged. If Claude Code has not run for a while its
+  login expires and the bars show the last reading until it runs again.
 - Codex's usage percentages are read from its session files once a minute.
 - `firmware/` draws it. With no line for 10 seconds it shows "lost connection".
 
@@ -64,6 +66,8 @@ Codex session files (~/.codex/sessions) ───────────┘    
    repo into `~/.agent-monitor/app`, adds the hooks, starts the daemon and
    builds the Bluetooth helper.
 3. Allow Bluetooth when macOS asks.
+4. If you use Codex, run `/hooks` in it once and approve the Agent Monitor
+   entries. Codex does not run new hooks until you do.
 
 The same installer can be run directly:
 
@@ -90,17 +94,6 @@ node bin/install.mjs
 ```
 
 Preview the changes first with `--dry-run`; undo with `--uninstall`.
-
-Give the monitor its own Claude login so the usage bars work even when you
-only use the Claude desktop app (the status line only reports usage in
-terminal sessions):
-
-```bash
-node bin/claude-login.mjs
-```
-
-It opens your browser to sign in, then saves the resulting token in the macOS
-Keychain by itself. Remove it again with `--remove`.
 
 A simulator of the display, with buttons to fake sessions, is at
 http://127.0.0.1:47800. It works without the hardware.

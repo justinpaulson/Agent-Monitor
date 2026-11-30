@@ -7,16 +7,18 @@
 // documented and may change; every failure here is non-fatal and just leaves
 // the usage rings empty.
 //
-// Two logins are tried, in order (if Anthropic refuses one, the other is used):
-//   1. The monitor's own long-lived token, saved by bin/claude-login.mjs
-//      (made with `claude setup-token`; lasts a year, can be revoked).
-//   2. Claude Code's own login. That one is short-lived and only renewed while
-//      Claude Code runs in a terminal, so on its own it goes stale for people
-//      who mostly use the desktop app.
+// It uses the login Claude Code keeps in the macOS Keychain. That login is
+// short-lived and renewed by Claude Code itself, so the numbers go quiet when
+// Claude Code has not run for a while and return when it next does; the status
+// line (hooks/statusline.sh) covers terminal sessions in the meantime.
 //
-// The token is read fresh for each request, held only in memory, sent only to
-// api.anthropic.com, and never logged. Claude Code's login is never refreshed
-// here, so this cannot sign you out.
+// A token made with `claude setup-token` does not work here: Anthropic answers
+// 403, because that kind of token may run Claude but not read usage. An earlier
+// version saved one; bin/install.mjs now removes it.
+//
+// The login is read fresh for each request, held only in memory, sent only to
+// api.anthropic.com, and never logged. It is never refreshed here, so this
+// cannot sign you out.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,8 +26,6 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
-// The environment override exists so the sign-in flow can be tested without touching the real entry.
-export const OWN_KEYCHAIN_SERVICE = process.env.AGENT_MONITOR_KEYCHAIN_SERVICE || 'agent-monitor-claude-token';
 const CLAUDE_CODE_KEYCHAIN_SERVICE = 'Claude Code-credentials';
 const CREDENTIALS_FILE = path.join(os.homedir(), '.claude', '.credentials.json');
 const REQUEST_TIMEOUT_MS = 8000;
@@ -33,22 +33,7 @@ const REQUEST_TIMEOUT_MS = 8000;
 // Resolves to { week, session } (each { pct, resetsAt } or null), or throws an
 // Error whose message is safe to log.
 export async function fetchClaudeUsage() {
-  const logins = await availableLogins();
-  if (!logins.length) throw new Error('no usable Claude login; run: node bin/claude-login.mjs');
-
-  // Try each login in turn. One that Anthropic refuses outright (not signed in,
-  // or not allowed to read usage) is skipped; any other failure ends the attempt.
-  let refused;
-  for (const login of logins) {
-    try {
-      return { ...(await requestUsage(login.token)), source: login.source };
-    } catch (err) {
-      if (err.status !== 401 && err.status !== 403) throw err;
-      refused = new Error(`${login.source} was refused (${err.status})`);
-      refused.status = err.status;
-    }
-  }
-  throw refused;
+  return requestUsage(await readAccessToken());
 }
 
 async function requestUsage(token) {
@@ -91,21 +76,20 @@ function toEpochSeconds(value) {
   return Number.isFinite(ms) ? Math.round(ms / 1000) : 0;
 }
 
-// The logins that could work right now, most durable first.
-async function availableLogins() {
-  const logins = [];
-  const own = await readKeychain(OWN_KEYCHAIN_SERVICE);
-  if (own) logins.push({ source: 'saved token', token: own });
-
+async function readAccessToken() {
   const raw = (await readKeychain(CLAUDE_CODE_KEYCHAIN_SERVICE)) ?? readCredentialsFile();
+  if (!raw) throw new Error('Claude Code is not signed in on this Mac');
+  let oauth;
   try {
-    const oauth = raw && JSON.parse(raw).claudeAiOauth;
-    const expired = oauth?.expiresAt && oauth.expiresAt < Date.now();
-    if (oauth?.accessToken && !expired) logins.push({ source: 'Claude Code login', token: oauth.accessToken });
+    oauth = JSON.parse(raw).claudeAiOauth;
   } catch {
-    // Unreadable credentials are treated as absent.
+    throw new Error('Claude Code login could not be read');
   }
-  return logins;
+  if (!oauth?.accessToken) throw new Error('Claude Code is not signed in with a subscription');
+  if (oauth.expiresAt && oauth.expiresAt < Date.now()) {
+    throw new Error('Claude Code login has expired; it renews the next time Claude Code runs');
+  }
+  return oauth.accessToken;
 }
 
 function readKeychain(service) {
