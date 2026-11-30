@@ -46,19 +46,21 @@ const usage = new UsageStore();
 // The last Claude usage reading is kept on disk, so a restart shows it straight
 // away without asking Anthropic again.
 const USAGE_CACHE = path.join(os.homedir(), '.agent-monitor', 'claude-usage.json');
-let claudeUsageFetchedAt = 0;
+// "retryAt" is when Anthropic may next be asked after it refused a request. It
+// is saved too, so that restarting or reinstalling during a wait does not ask
+// again and restart the clock.
+let claudeUsageSaved = { fetchedAt: 0, retryAt: 0, windows: null };
 try {
-  const saved = JSON.parse(fs.readFileSync(USAGE_CACHE, 'utf8'));
-  usage.set('claude', saved.windows);
-  claudeUsageFetchedAt = saved.fetchedAt || 0;
+  claudeUsageSaved = { ...claudeUsageSaved, ...JSON.parse(fs.readFileSync(USAGE_CACHE, 'utf8')) };
+  usage.set('claude', claudeUsageSaved.windows);
 } catch {
   // No saved reading yet.
 }
-function saveClaudeUsage(windows) {
-  claudeUsageFetchedAt = Date.now();
+function saveClaudeUsage(changes) {
+  claudeUsageSaved = { ...claudeUsageSaved, ...changes };
   try {
     fs.mkdirSync(path.dirname(USAGE_CACHE), { recursive: true });
-    fs.writeFileSync(USAGE_CACHE, JSON.stringify({ fetchedAt: claudeUsageFetchedAt, windows }));
+    fs.writeFileSync(USAGE_CACHE, JSON.stringify(claudeUsageSaved));
   } catch {
     // Not being able to save only costs one extra request after a restart.
   }
@@ -101,7 +103,7 @@ async function refreshTokens(key) {
 const claudeUsageEnabled = process.env.AGENT_MONITOR_CLAUDE_USAGE !== 'off';
 let claudeUsagePinned = false;
 // A reading saved recently enough counts, so restarts do not each cost a request.
-let claudeUsageNextAt = claudeUsageFetchedAt + CLAUDE_USAGE_MIN_GAP_MS;
+let claudeUsageNextAt = Math.max(claudeUsageSaved.fetchedAt + CLAUDE_USAGE_MIN_GAP_MS, claudeUsageSaved.retryAt);
 let claudeUsageLastError = null;
 async function refreshClaudeUsage() {
   if (!claudeUsageEnabled || claudeUsagePinned || Date.now() < claudeUsageNextAt) return;
@@ -110,7 +112,7 @@ async function refreshClaudeUsage() {
     const windows = await fetchClaudeUsage();
     if (claudeUsageLastError) log('claude usage: working again');
     claudeUsageLastError = null;
-    saveClaudeUsage(windows);
+    saveClaudeUsage({ fetchedAt: Date.now(), retryAt: 0, windows });
     if (usage.set('claude', windows)) {
       log(`claude usage -> ${JSON.stringify(usage.wire().c)}`);
       push();
@@ -122,6 +124,7 @@ async function refreshClaudeUsage() {
     claudeUsageLastError = err.message;
     if (err.status === 401 || err.status === 403 || err.status === 429) {
       claudeUsageNextAt = Date.now() + Math.max(err.retryAfterMs || 0, CLAUDE_USAGE_BACKOFF_MS);
+      saveClaudeUsage({ retryAt: claudeUsageNextAt });
     }
   }
 }
