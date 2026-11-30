@@ -24,7 +24,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
-export const OWN_KEYCHAIN_SERVICE = 'agent-monitor-claude-token';
+// The environment override exists so the sign-in flow can be tested without touching the real entry.
+export const OWN_KEYCHAIN_SERVICE = process.env.AGENT_MONITOR_KEYCHAIN_SERVICE || 'agent-monitor-claude-token';
 const CLAUDE_CODE_KEYCHAIN_SERVICE = 'Claude Code-credentials';
 const CREDENTIALS_FILE = path.join(os.homedir(), '.claude', '.credentials.json');
 const REQUEST_TIMEOUT_MS = 8000;

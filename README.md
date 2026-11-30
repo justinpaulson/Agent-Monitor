@@ -88,6 +88,9 @@ terminal sessions):
 node bin/claude-login.mjs
 ```
 
+It opens your browser to sign in, then saves the resulting token in the macOS
+Keychain by itself. Remove it again with `--remove`.
+
 A simulator of the display, with buttons to fake sessions, is at
 http://127.0.0.1:47800. It works without the hardware.
 
