@@ -15,11 +15,27 @@
 //   Button B (side):  switch between Claude and Codex.
 //
 // With no Mac sending data for 15 seconds it plays a short demo, marked "DEMO".
+//
+// Data arrives the same way over USB serial or Bluetooth. Bluetooth has to be
+// paired once over USB: lines sent over USB carry a pairing code ("k"), which
+// the device saves and then advertises as part of its Bluetooth name
+// ("AgentMon-<code>"). The Mac only connects to the name carrying its own
+// code, so a device never shows a stranger's sessions.
+//
+// Until it has been paired, the device also shows up on the Mac as a small USB
+// drive called AGENTMON holding the installer (see drive/ and tools/make_drive.py).
+// Hold button A while plugging in to forget the pairing and bring the drive back.
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <M5Unified.h>
+#include <NimBLEDevice.h>
+#include <Preferences.h>
+#include <USB.h>
+#include <USBMSC.h>
+#include <freertos/stream_buffer.h>
 #include "logos.h"
+#include "usb_drive.h"
 
 // ---- State ------------------------------------------------------------------
 struct Session {
@@ -71,9 +87,29 @@ static bool demoActive = false;
 static int demoScene = -1;
 static uint32_t unlinkedSince = 0;
 
-static char lineBuf[2048];
-static size_t lineLen = 0;
-static bool lineOverflow = false;
+// Each transport assembles its own lines.
+struct LineReader {
+  char buf[2048];
+  size_t len = 0;
+  bool overflow = false;
+};
+static LineReader usbReader, bleReader;
+
+// ---- Bluetooth --------------------------------------------------------------
+// Nordic UART Service: the Mac writes the same JSON lines to the RX characteristic.
+static const char *BLE_SERVICE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
+static const char *BLE_RX_UUID = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E";
+static const char *BLE_NAME_PREFIX = "AgentMon-";
+
+// USB: a serial port for data, plus the setup drive while unpaired.
+static USBCDC usbSerial;
+static USBMSC *setupDrive = nullptr;
+static uint8_t *driveData = nullptr;  // the whole drive, held in memory
+
+static Preferences prefs;
+static char pairCode[12] = "";               // empty = never paired, so Bluetooth stays off
+static StreamBufferHandle_t bleBytes = nullptr;  // bytes handed from the Bluetooth task to loop()
+static volatile bool bleConnected = false;
 
 // ---- Screen layout ----------------------------------------------------------
 static const int W = 135, H = 240, CX = 67, MARGIN = 8;
@@ -152,11 +188,21 @@ static void followAttention() {
 }
 
 // ---- Serial protocol --------------------------------------------------------
-static void handleLine(const char *line) {
+static void applyPairCode(const char *code);
+
+// fromUsb is true for lines that arrived over the cable; only those may pair.
+static void handleLine(const char *line, bool fromUsb) {
   JsonDocument doc;
   if (deserializeJson(doc, line)) return;
   JsonArrayConst list = doc["s"];
+  if (fromUsb && (doc["unpair"] | false)) {
+    // Sent by bin/unpair.mjs to get a device ready to give away.
+    prefs.remove("pair");
+    delay(100);
+    ESP.restart();
+  }
   if (list.isNull()) return;
+  if (fromUsb) applyPairCode(doc["k"] | "");
 
   if (demoActive) {
     demoActive = false;
@@ -193,22 +239,84 @@ static void handleLine(const char *line) {
   if (detailIndex >= countFor(AGENT_IDS[page])) detailIndex = -1;
 }
 
-static void readSerial() {
-  while (Serial.available()) {
-    char c = (char)Serial.read();
-    if (c == '\n' || c == '\r') {
-      if (lineLen > 0 && !lineOverflow) {
-        lineBuf[lineLen] = 0;
-        handleLine(lineBuf);
-      }
-      lineLen = 0;
-      lineOverflow = false;
-    } else if (lineLen < sizeof(lineBuf) - 1) {
-      lineBuf[lineLen++] = c;
-    } else {
-      lineOverflow = true;
+static void feed(LineReader &reader, char c, bool fromUsb) {
+  if (c == '\n' || c == '\r') {
+    if (reader.len > 0 && !reader.overflow) {
+      reader.buf[reader.len] = 0;
+      handleLine(reader.buf, fromUsb);
     }
+    reader.len = 0;
+    reader.overflow = false;
+  } else if (reader.len < sizeof(reader.buf) - 1) {
+    reader.buf[reader.len++] = c;
+  } else {
+    reader.overflow = true;
   }
+}
+
+static void readSerial() {
+  while (usbSerial.available()) feed(usbReader, (char)usbSerial.read(), true);
+}
+
+static void readBluetooth() {
+  if (!bleBytes) return;
+  uint8_t chunk[128];
+  size_t n;
+  while ((n = xStreamBufferReceive(bleBytes, chunk, sizeof(chunk), 0)) > 0) {
+    for (size_t i = 0; i < n; i++) feed(bleReader, (char)chunk[i], false);
+  }
+}
+
+// ---- Bluetooth setup --------------------------------------------------------
+class RxCallbacks : public NimBLECharacteristicCallbacks {
+  // Runs on the Bluetooth task, so only queue the bytes here.
+  void onWrite(NimBLECharacteristic *characteristic, NimBLEConnInfo &) override {
+    NimBLEAttValue value = characteristic->getValue();
+    xStreamBufferSend(bleBytes, value.data(), value.size(), 0);
+  }
+};
+
+class ServerCallbacks : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer *, NimBLEConnInfo &) override { bleConnected = true; }
+  void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int) override { bleConnected = false; }
+};
+
+static void advertise() {
+  char name[24];
+  snprintf(name, sizeof(name), "%s%s", BLE_NAME_PREFIX, pairCode);
+  NimBLEDevice::setDeviceName(name);
+  NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+  adv->stop();
+  adv->reset();
+  adv->enableScanResponse(true);  // the name is too long to share a packet with the service id
+  adv->addServiceUUID(BLE_SERVICE_UUID);
+  adv->setName(name);
+  adv->start();
+}
+
+static void startBluetooth() {
+  if (!pairCode[0] || bleBytes) return;
+  bleBytes = xStreamBufferCreate(4096, 1);
+  NimBLEDevice::init("AgentMonitor");
+  NimBLEDevice::setMTU(247);
+  NimBLEServer *server = NimBLEDevice::createServer();
+  server->setCallbacks(new ServerCallbacks());
+  server->advertiseOnDisconnect(true);
+  NimBLEService *service = server->createService(BLE_SERVICE_UUID);
+  NimBLECharacteristic *rx =
+      service->createCharacteristic(BLE_RX_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  rx->setCallbacks(new RxCallbacks());
+  service->start();
+  advertise();
+}
+
+// Saves a pairing code received over USB and (re)starts advertising under it.
+static void applyPairCode(const char *code) {
+  if (!code[0] || strcmp(code, pairCode) == 0 || strlen(code) >= sizeof(pairCode)) return;
+  strlcpy(pairCode, code, sizeof(pairCode));
+  prefs.putString("pair", pairCode);
+  if (bleBytes) advertise();
+  else startBluetooth();
 }
 
 // ---- Buttons and battery ----------------------------------------------------
@@ -235,7 +343,43 @@ static void readBattery(uint32_t now) {
   batteryCharging = M5.Power.isCharging() == m5::Power_Class::is_charging;
 }
 
+// ---- USB setup drive --------------------------------------------------------
+static int32_t driveRead(uint32_t lba, uint32_t offset, void *buffer, uint32_t size) {
+  memcpy(buffer, driveData + lba * USB_DRIVE_SECTOR_SIZE + offset, size);
+  return size;
+}
+
+// The Mac writes housekeeping files when it mounts a drive. They are kept in
+// memory so the drive behaves normally, and vanish at the next power-up.
+static int32_t driveWrite(uint32_t lba, uint32_t offset, uint8_t *buffer, uint32_t size) {
+  memcpy(driveData + lba * USB_DRIVE_SECTOR_SIZE + offset, buffer, size);
+  return size;
+}
+
+static bool driveStartStop(uint8_t, bool, bool) { return true; }
+
+static void startSetupDrive() {
+  size_t bytes = (size_t)USB_DRIVE_SECTOR_COUNT * USB_DRIVE_SECTOR_SIZE;
+  driveData = (uint8_t *)ps_calloc(bytes, 1);
+  if (!driveData) return;
+  for (int i = 0; i < USB_DRIVE_USED_COUNT; i++) {
+    memcpy(driveData + (size_t)USB_DRIVE_USED_SECTORS[i] * USB_DRIVE_SECTOR_SIZE, USB_DRIVE_USED_DATA[i],
+           USB_DRIVE_SECTOR_SIZE);
+  }
+  setupDrive = new USBMSC();
+  setupDrive->vendorID("AgentMon");
+  setupDrive->productID("Setup");
+  setupDrive->productRevision("1.0");
+  setupDrive->onRead(driveRead);
+  setupDrive->onWrite(driveWrite);
+  setupDrive->onStartStop(driveStartStop);
+  setupDrive->mediaPresent(true);
+  setupDrive->begin(USB_DRIVE_SECTOR_COUNT, USB_DRIVE_SECTOR_SIZE);
+}
+
 // ---- Demo mode --------------------------------------------------------------
+static bool demoHint = false;  // the demo's "how to set me up" screen
+
 static void demoSession(int i, char agent, char state, const char *name, int32_t seconds, int32_t tokens,
                         int16_t files, int16_t tools) {
   sessions[i].agent = agent;
@@ -249,6 +393,7 @@ static void demoSession(int i, char agent, char state, const char *name, int32_t
 
 // A short loop that walks through what the display can show.
 static void showDemoScene(int scene) {
+  demoHint = scene == 5;
   usageWeek[0] = 38;
   usageSession[0] = 55;
   usageWeek[1] = 22;
@@ -273,7 +418,9 @@ static void updateDemo(uint32_t now) {
   if (unlinkedSince == 0) unlinkedSince = now ? now : 1;
   if (now - unlinkedSince < DEMO_DELAY_MS) return;
 
-  int scene = ((now - unlinkedSince - DEMO_DELAY_MS) / DEMO_SCENE_MS) % 5;
+  // An unpaired device adds a sixth scene telling people how to set it up.
+  int scenes = pairCode[0] ? 5 : 6;
+  int scene = ((now - unlinkedSince - DEMO_DELAY_MS) / DEMO_SCENE_MS) % scenes;
   if (!demoActive || scene != demoScene) {
     demoActive = true;
     demoScene = scene;
@@ -322,6 +469,8 @@ static void usageRow(const char *label, int used, int y, int height, uint16_t fg
 }
 
 static void drawBattery() {
+  // A small blue dot shows the Mac is connected over Bluetooth.
+  if (bleConnected) canvas.fillCircle(W - MARGIN - 31, 18, 3, color(C_BLUE));
   if (batteryLevel < 0) return;
   int x = W - MARGIN - 22, y = 13;
   uint16_t fg = batteryCharging ? color(C_GREEN) : batteryLevel <= 15 ? color(C_RED) : color(C_LIGHT);
@@ -340,6 +489,15 @@ static void formatCount(int32_t n, char *out, size_t size) {
   if (n < 1000) snprintf(out, size, "%d", (int)n);
   else if (n < 1000000) snprintf(out, size, "%.1fk", n / 1000.0f);
   else snprintf(out, size, "%.2fM", n / 1000000.0f);
+}
+
+static void drawSetupHint() {
+  drawBattery();
+  drawText("SET ME UP", CX, 64, &fonts::FreeSansBold9pt7b, color(C_AMBER));
+  drawText("Plug into a Mac.", CX, 104, &fonts::Font2, color(C_LIGHT));
+  drawText("Open the", CX, 132, &fonts::Font2, color(C_LIGHT));
+  drawText("AGENTMON drive", CX, 150, &fonts::Font2, TFT_WHITE);
+  drawText("and run Install.", CX, 168, &fonts::Font2, color(C_LIGHT));
 }
 
 static void drawWaiting(uint32_t now) {
@@ -463,21 +621,43 @@ static void render(uint32_t now) {
   // Dimmer when nothing is happening, which also stretches the battery.
   M5.Display.setBrightness(attention ? 255 : active ? 150 : 50);
 
-  if (showing) drawPage(now);
+  bool hint = demoActive && !linked && demoHint;
+  if (hint) drawSetupHint();
+  else if (showing) drawPage(now);
   else drawWaiting(now);
-  if (demoActive && !linked) drawText("DEMO", 70, 19, &fonts::Font2, color(C_AMBER));
+  if (demoActive && !linked && !hint) drawText("DEMO", 70, 19, &fonts::Font2, color(C_AMBER));
   canvas.pushSprite(0, 0);
 }
 
 // ---- Arduino entry points ---------------------------------------------------
 void setup() {
   auto cfg = M5.config();
+  cfg.serial_baudrate = 0;  // data uses the USB serial port below, not the UART
   M5.begin(cfg);
-  Serial.begin(115200);
   M5.Display.setRotation(0);  // upright: 135 wide, 240 tall
   M5.Display.setBrightness(150);
   canvas.setColorDepth(16);
   canvas.createSprite(W, H);
+
+  prefs.begin("agentmon", false);
+  prefs.getString("pair", pairCode, sizeof(pairCode));
+
+  // Holding button A while plugging in forgets the pairing.
+  M5.update();
+  if (M5.BtnA.isPressed() && pairCode[0]) {
+    prefs.remove("pair");
+    pairCode[0] = 0;
+  }
+
+  // The setup drive has to be registered before USB starts, so whether it is
+  // shown is decided here, once per power-up.
+  if (!pairCode[0]) startSetupDrive();
+  usbSerial.begin();
+  USB.productName("Agent Monitor");
+  USB.manufacturerName("Agent Monitor");
+  USB.begin();
+
+  startBluetooth();
 }
 
 void loop() {
@@ -485,6 +665,7 @@ void loop() {
   uint32_t now = millis();
   M5.update();
   readSerial();
+  readBluetooth();
   readButtons(now);
   readBattery(now);
   updateDemo(now);

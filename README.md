@@ -28,9 +28,9 @@ print.
 ## How it works
 
 ```
-Claude Code / Codex hooks ──► hooks/notify.sh ─────┐
-Claude status line ────────► hooks/statusline.sh ──┼─► daemon (localhost:47800) ──► USB serial ──► display
-Codex session files (~/.codex/sessions) ───────────┘
+Claude Code / Codex hooks ──► hooks/notify.sh ─────┐                              ┌─► USB serial ───────────────┐
+Claude status line ────────► hooks/statusline.sh ──┼─► daemon (localhost:47800) ──┤                             ├─► display
+Codex session files (~/.codex/sessions) ───────────┘                              └─► Bluetooth helper (ble/) ──┘
 ```
 
 - `hooks/notify.sh` forwards each hook's JSON payload to the daemon.
@@ -46,14 +46,33 @@ Codex session files (~/.codex/sessions) ───────────┘
 
 ## Setup
 
-Flash the device (once, with it plugged in). If the upload cannot connect,
-hold the power button until the green LED blinks, release it, and try again:
+### On a display that is already flashed
+
+1. Plug it into your Mac. A drive called **AGENTMON** appears.
+2. Open it and double-click **Install Agent Monitor**. It downloads this
+   repo into `~/.agent-monitor/app`, adds the hooks, starts the daemon and
+   builds the Bluetooth helper.
+3. Allow Bluetooth when macOS asks.
+
+The same installer can be run directly:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/justinpaulson/Agent-Monitor/main/install.sh | sh
+```
+
+It needs Node.js, and Apple's command line tools (`xcode-select --install`)
+for Bluetooth. Without those tools the display still works over USB.
+
+### From a checkout
+
+Flash the device (once, with it plugged in). On a factory-fresh stick, first
+hold the power button until the green LED blinks:
 
 ```bash
 cd firmware && pio run -t upload
 ```
 
-Install the hooks and start the daemon at login:
+Install the hooks, daemon and Bluetooth helper:
 
 ```bash
 node bin/install.mjs
@@ -61,7 +80,7 @@ node bin/install.mjs
 
 Preview the changes first with `--dry-run`; undo with `--uninstall`.
 
-Give the monitor its own Claude login so the usage rings work even when you
+Give the monitor its own Claude login so the usage bars work even when you
 only use the Claude desktop app (the status line only reports usage in
 terminal sessions):
 
@@ -69,15 +88,26 @@ terminal sessions):
 node bin/claude-login.mjs
 ```
 
-It runs `claude setup-token`, then asks you to paste the token into the macOS
-Keychain. Remove it again with `--remove`.
+A simulator of the display, with buttons to fake sessions, is at
+http://127.0.0.1:47800. It works without the hardware.
 
-Open http://127.0.0.1:47800 for a simulator of the display, with buttons to
-fake sessions. It works without the hardware.
+## Pairing and Bluetooth
+
+Plugging a display into a Mac running the daemon pairs them: the daemon sends
+a pairing code over USB, and the display then advertises over Bluetooth under
+a name carrying that code. The Bluetooth helper only connects to that name, so
+a display never shows someone else's sessions. After pairing it works with or
+without the cable; a blue dot beside the battery icon means Bluetooth is
+connected.
+
+Once paired, the AGENTMON drive stops appearing. To forget the pairing and
+bring the drive back, hold the front button while plugging in, or run
+`node bin/unpair.mjs` with the display plugged in.
 
 ## Giving one away
 
-Flash the device, then print [docs/setup-card.html](docs/setup-card.html): a
+Flash the device, run `node bin/unpair.mjs` so it forgets your Mac, then print
+[docs/setup-card.html](docs/setup-card.html): a
 two-sided 6 × 4 inch card with setup steps, a guide to the screen and a QR
 code to this repo.
 

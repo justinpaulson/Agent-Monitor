@@ -13,6 +13,7 @@
 //
 //   GET  /        on-screen simulator of the device
 //   GET  /state   current state as JSON
+//   GET  /stream  the same lines the device gets, live (used by the Bluetooth helper)
 //   POST /event   hook payload (see hooks/notify.sh)
 //   POST /usage   status line payload (see hooks/statusline.sh)
 
@@ -24,6 +25,7 @@ import { UsageStore, fromClaudeStatusline, readCodexUsage } from './usage.mjs';
 import { fetchClaudeUsage } from './claude-usage.mjs';
 import { readTokens } from './tokens.mjs';
 import { SerialLink } from './serial.mjs';
+import { pairCode, BLE_NAME_PREFIX } from './pairing.mjs';
 
 const PORT = Number(process.env.AGENT_MONITOR_HTTP_PORT || 47800);
 const HEARTBEAT_MS = 2000;
@@ -39,9 +41,17 @@ const sessions = new SessionStore();
 const usage = new UsageStore();
 const serial = new SerialLink({ log });
 
+const PAIR_CODE = pairCode();
+const streams = new Set(); // open GET /stream responses (the Bluetooth helper)
+
 const wire = () => ({ s: sessions.wire(), u: usage.wire() });
-const wireLine = () => JSON.stringify(wire()) + '\n';
-const push = () => serial.write(wireLine());
+// "k" is the Bluetooth pairing code; the device only accepts it over USB.
+const wireLine = () => JSON.stringify({ ...wire(), k: PAIR_CODE }) + '\n';
+const push = () => {
+  const line = wireLine();
+  serial.write(line);
+  for (const res of streams) res.write(line);
+};
 
 let codexUsagePinned = false;
 function refreshCodexUsage() {
@@ -156,9 +166,25 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // The Bluetooth helper reads its device name here, then follows /stream.
+  if (req.method === 'GET' && url.pathname === '/ble-config') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ name: BLE_NAME_PREFIX + PAIR_CODE }));
+    return;
+  }
+
+  // Every line the device should get, as it is produced, until the client hangs up.
+  if (req.method === 'GET' && url.pathname === '/stream') {
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+    res.write(wireLine());
+    streams.add(res);
+    req.on('close', () => streams.delete(res));
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/state') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ device: serial.path, wire: wire(), sessions: sessions.describe(), usage: usage.usage, claudeUsageError: claudeUsageLastError }));
+    res.end(JSON.stringify({ device: serial.path, bluetoothHelper: streams.size > 0, wire: wire(), sessions: sessions.describe(), usage: usage.usage, claudeUsageError: claudeUsageLastError }));
     return;
   }
 

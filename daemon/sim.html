@@ -219,7 +219,7 @@ function updateDemo(now, linked) {
   if (linked) { unlinkedSince = 0; return; }
   if (!unlinkedSince) unlinkedSince = now;
   if (now - unlinkedSince < DEMO_DELAY_MS) return;
-  const scene = Math.floor((now - unlinkedSince - DEMO_DELAY_MS) / DEMO_SCENE_MS) % 5;
+  const scene = Math.floor((now - unlinkedSince - DEMO_DELAY_MS) / DEMO_SCENE_MS) % 6;
   if (!demoActive || scene !== demoScene) {
     demoActive = true;
     demoScene = scene;
@@ -235,7 +235,15 @@ function render() {
   if (detailIndex >= 0 && now - detailShownAt > 10000) detailIndex = -1;
 
   updateDemo(now, linked);
-  if (demoActive && !linked) {
+  if (demoActive && !linked && demoScene === 5) {
+    // An unpaired device adds a "how to set me up" screen to the demo.
+    drawBattery();
+    text('SET ME UP', CX, 64, BOLD, rgb(STATE_RGB.a));
+    text('Plug into a Mac.', CX, 104, SMALL, rgb(LIGHT));
+    text('Open the', CX, 132, SMALL, rgb(LIGHT));
+    text('AGENTMON drive', CX, 150, SMALL, '#fff');
+    text('and run Install.', CX, 168, SMALL, rgb(LIGHT));
+  } else if (demoActive && !linked) {
     drawPage(now);
     text('DEMO', 70, 19, SMALL, rgb(STATE_RGB.a));
   } else if (!linked) {

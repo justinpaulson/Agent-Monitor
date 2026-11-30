@@ -19,7 +19,10 @@ const NOTIFY = path.join(ROOT, 'hooks', 'notify.sh');
 const STATUSLINE = path.join(ROOT, 'hooks', 'statusline.sh');
 const SERVER = path.join(ROOT, 'daemon', 'server.mjs');
 const LABEL = 'com.agent-monitor.daemon';
-const PLIST = path.join(os.homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`);
+const LAUNCH_AGENTS = path.join(os.homedir(), 'Library', 'LaunchAgents');
+const BLE_LABEL = 'com.agent-monitor.ble';
+const BLE_BINARY = path.join(ROOT, 'ble', 'build', 'AgentMonitorBLE.app', 'Contents', 'MacOS', 'AgentMonitorBLE');
+const BLE_LOG = path.join(os.homedir(), 'Library', 'Logs', 'agent-monitor-ble.log');
 const LOG = path.join(os.homedir(), 'Library', 'Logs', 'agent-monitor.log');
 
 const args = new Set(process.argv.slice(2));
@@ -109,18 +112,20 @@ function updateHooks({ agent, file, events }) {
   fs.writeFileSync(file, updated);
 }
 
-function plist() {
+// A launchd job that starts at login and is kept running.
+function plist(label, args, logFile) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>${LABEL}</string>
+  <key>Label</key><string>${label}</string>
   <key>ProgramArguments</key>
-  <array><string>${process.execPath}</string><string>${SERVER}</string></array>
+  <array>${args.map((a) => `<string>${a}</string>`).join('')}</array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>${LOG}</string>
-  <key>StandardErrorPath</key><string>${LOG}</string>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>${logFile}</string>
+  <key>StandardErrorPath</key><string>${logFile}</string>
 </dict>
 </plist>
 `;
@@ -134,26 +139,53 @@ function launchctl(...cmd) {
   }
 }
 
-function updateDaemon() {
+// Installs or removes one launchd job. `args` is null when there is nothing to run.
+function updateJob(name, label, args, logFile) {
+  const file = path.join(LAUNCH_AGENTS, `${label}.plist`);
+  const domain = `gui/${process.getuid()}`;
+  console.log(`- ${name}: ${uninstall ? 'remove' : 'install'} ${file}`);
+  if (dryRun) return;
+  launchctl('bootout', `${domain}/${label}`);
+  if (uninstall || !args) {
+    fs.rmSync(file, { force: true });
+    return;
+  }
+  fs.mkdirSync(LAUNCH_AGENTS, { recursive: true });
+  fs.writeFileSync(file, plist(label, args, logFile));
+  launchctl('bootstrap', domain, file);
+}
+
+// The Bluetooth helper is a small Swift app, built here because macOS only
+// grants Bluetooth to an app bundle. Without the Swift compiler the display
+// still works over USB.
+function buildBluetoothHelper() {
+  if (uninstall) return BLE_BINARY;
+  if (dryRun) return fs.existsSync(BLE_BINARY) ? BLE_BINARY : '(would be built)';
+  try {
+    execFileSync(path.join(ROOT, 'bin', 'build-ble.sh'), { stdio: 'ignore' });
+    return BLE_BINARY;
+  } catch {
+    console.log('- bluetooth: skipped. To use Bluetooth, run "xcode-select --install" and then install again.');
+    return null;
+  }
+}
+
+function updateJobs() {
   if (process.platform !== 'darwin') {
     console.log(`- daemon: auto-start is macOS only; run "node ${SERVER}" yourself`);
     return;
   }
-  const domain = `gui/${process.getuid()}`;
-  console.log(`- daemon: ${uninstall ? 'remove' : 'install'} ${PLIST}`);
-  if (dryRun) return;
-  launchctl('bootout', `${domain}/${LABEL}`);
-  if (uninstall) {
-    fs.rmSync(PLIST, { force: true });
-    return;
-  }
-  fs.mkdirSync(path.dirname(PLIST), { recursive: true });
-  fs.writeFileSync(PLIST, plist());
-  launchctl('bootstrap', domain, PLIST);
+  updateJob('daemon', LABEL, [process.execPath, SERVER], LOG);
+  const helper = buildBluetoothHelper();
+  updateJob('bluetooth', BLE_LABEL, helper ? [helper] : null, BLE_LOG);
 }
 
 console.log(`${dryRun ? '[dry run] ' : ''}${uninstall ? 'Uninstalling' : 'Installing'} agent-monitor`);
 if (!dryRun) [NOTIFY, STATUSLINE].forEach((f) => fs.chmodSync(f, 0o755));
 TARGETS.forEach(updateHooks);
-updateDaemon();
-if (!uninstall) console.log('\nOpen http://127.0.0.1:47800 for the on-screen simulator. New agent sessions pick up the hooks.');
+updateJobs();
+if (!uninstall) {
+  console.log('\nDone. New Claude Code and Codex sessions will appear on the display.');
+  console.log('If macOS asks to let "Agent Monitor Bluetooth" use Bluetooth, allow it.');
+  console.log('A preview of the display is at http://127.0.0.1:47800');
+}
