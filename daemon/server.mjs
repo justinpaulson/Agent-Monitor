@@ -32,10 +32,15 @@ import { pairCode, BLE_NAME_PREFIX } from './pairing.mjs';
 const PORT = Number(process.env.AGENT_MONITOR_HTTP_PORT || 47800);
 const HEARTBEAT_MS = 2000;
 const CODEX_USAGE_POLL_MS = 60 * 1000;
-// Anthropic's usage service refuses callers that ask often, so ask rarely.
-const CLAUDE_USAGE_POLL_MS = 5 * 60 * 1000;
-const CLAUDE_USAGE_MIN_GAP_MS = 3 * 60 * 1000;
-const CLAUDE_USAGE_BACKOFF_MS = 15 * 60 * 1000;
+// Anthropic's usage service refuses callers that ask often. Its limit is not
+// published; from our own logs it allowed roughly 20 requests and then refused
+// everything for about 40 minutes, and asking during a refusal seemed to
+// extend it. So ask at most 6 times an hour, and after a refusal wait 30
+// minutes, doubling up to 2 hours if it is refused again.
+const CLAUDE_USAGE_POLL_MS = 10 * 60 * 1000;
+const CLAUDE_USAGE_MIN_GAP_MS = 9 * 60 * 1000;
+const CLAUDE_USAGE_BACKOFF_MS = 30 * 60 * 1000;
+const CLAUDE_USAGE_MAX_BACKOFF_MS = 2 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const SIM_PAGE = fileURLToPath(new URL('./sim.html', import.meta.url));
 
@@ -98,13 +103,15 @@ async function refreshTokens(key) {
   if (tokens !== null && sessions.setTokens(key, tokens)) push();
 }
 
-// Claude usage is asked from Anthropic on a timer and after each finished turn.
+// Claude usage is asked from Anthropic on a timer only. Terminal sessions also
+// report it through the status line, which costs nothing and is up to date.
 // AGENT_MONITOR_CLAUDE_USAGE=off disables it (the status line still works).
 const claudeUsageEnabled = process.env.AGENT_MONITOR_CLAUDE_USAGE !== 'off';
 let claudeUsagePinned = false;
 // A reading saved recently enough counts, so restarts do not each cost a request.
 let claudeUsageNextAt = Math.max(claudeUsageSaved.fetchedAt + CLAUDE_USAGE_MIN_GAP_MS, claudeUsageSaved.retryAt);
 let claudeUsageLastError = null;
+let claudeUsageRefusals = 0; // refusals in a row, for the doubling wait
 async function refreshClaudeUsage() {
   if (!claudeUsageEnabled || claudeUsagePinned || Date.now() < claudeUsageNextAt) return;
   claudeUsageNextAt = Date.now() + CLAUDE_USAGE_MIN_GAP_MS;
@@ -112,6 +119,7 @@ async function refreshClaudeUsage() {
     const windows = await fetchClaudeUsage();
     if (claudeUsageLastError) log('claude usage: working again');
     claudeUsageLastError = null;
+    claudeUsageRefusals = 0;
     saveClaudeUsage({ fetchedAt: Date.now(), retryAt: 0, windows });
     if (usage.set('claude', windows)) {
       log(`claude usage -> ${JSON.stringify(usage.wire().c)}`);
@@ -123,7 +131,8 @@ async function refreshClaudeUsage() {
     if (err.message !== claudeUsageLastError) log(`claude usage unavailable: ${err.message}`);
     claudeUsageLastError = err.message;
     if (err.status === 401 || err.status === 403 || err.status === 429) {
-      claudeUsageNextAt = Date.now() + Math.max(err.retryAfterMs || 0, CLAUDE_USAGE_BACKOFF_MS);
+      const wait = Math.min(CLAUDE_USAGE_BACKOFF_MS * 2 ** claudeUsageRefusals++, CLAUDE_USAGE_MAX_BACKOFF_MS);
+      claudeUsageNextAt = Date.now() + Math.max(err.retryAfterMs || 0, wait);
       saveClaudeUsage({ retryAt: claudeUsageNextAt });
     }
   }
@@ -176,7 +185,6 @@ const server = http.createServer((req, res) => {
       if (TOKEN_EVENTS.has(type) || (!known && sessions.get(key))) refreshTokens(key);
       // Codex writes fresh usage numbers as a turn progresses.
       if (agent === 'codex') refreshCodexUsage();
-      else if (TOKEN_EVENTS.has(type)) refreshClaudeUsage();
     });
     return;
   }
