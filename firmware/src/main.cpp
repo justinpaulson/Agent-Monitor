@@ -13,6 +13,8 @@
 // agent's weekly and 5-hour allowance is left; both start full and drain.
 //   Button A (front): step through the agent's sessions, then back to the summary.
 //   Button B (side):  switch between Claude and Codex.
+//
+// With no Mac sending data for 15 seconds it plays a short demo, marked "DEMO".
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -44,6 +46,8 @@ static const Rgb AGENT_ACCENTS[AGENT_COUNT] = {{217, 119, 87}, {25, 195, 160}};
 static const uint32_t LINK_TIMEOUT_MS = 10000;
 static const uint32_t DETAIL_TIMEOUT_MS = 10000;
 static const uint32_t BATTERY_POLL_MS = 5000;
+static const uint32_t DEMO_DELAY_MS = 15000;  // with no Mac talking to it for this long, show the demo
+static const uint32_t DEMO_SCENE_MS = 4000;
 
 static M5Canvas canvas(&M5.Display);
 static Session sessions[MAX_SESSIONS];
@@ -60,6 +64,12 @@ static bool hadAttention[AGENT_COUNT] = {false, false};
 
 static int batteryLevel = -1;  // 0..100, or -1 if the board cannot report it
 static bool batteryCharging = false;
+
+// Demo mode: sample data shown while nothing is connected, so the device
+// looks alive out of the box. Real data from the Mac always replaces it.
+static bool demoActive = false;
+static int demoScene = -1;
+static uint32_t unlinkedSince = 0;
 
 static char lineBuf[2048];
 static size_t lineLen = 0;
@@ -148,6 +158,12 @@ static void handleLine(const char *line) {
   JsonArrayConst list = doc["s"];
   if (list.isNull()) return;
 
+  if (demoActive) {
+    demoActive = false;
+    page = 0;
+    detailIndex = -1;
+  }
+
   int n = 0;
   for (JsonArrayConst item : list) {
     if (n >= MAX_SESSIONS) break;
@@ -217,6 +233,52 @@ static void readBattery(uint32_t now) {
   lastRead = now;
   batteryLevel = M5.Power.getBatteryLevel();
   batteryCharging = M5.Power.isCharging() == m5::Power_Class::is_charging;
+}
+
+// ---- Demo mode --------------------------------------------------------------
+static void demoSession(int i, char agent, char state, const char *name, int32_t seconds, int32_t tokens,
+                        int16_t files, int16_t tools) {
+  sessions[i].agent = agent;
+  sessions[i].state = state;
+  strlcpy(sessions[i].name, name, sizeof(sessions[i].name));
+  sessions[i].workSeconds = seconds;
+  sessions[i].tokens = tokens;
+  sessions[i].filesChanged = files;
+  sessions[i].toolCalls = tools;
+}
+
+// A short loop that walks through what the display can show.
+static void showDemoScene(int scene) {
+  usageWeek[0] = 38;
+  usageSession[0] = 55;
+  usageWeek[1] = 22;
+  usageSession[1] = -1;
+  bool waiting = scene == 1 || scene == 2;  // one Claude session asks for approval
+  demoSession(0, 'c', waiting ? 'a' : 'w', "web-app", 742, 48200, 5, 23);
+  demoSession(1, 'c', 'w', "api-server", 215, 12900, 2, 9);
+  demoSession(2, 'x', 'd', "mobile-app", 1560, 96400, 11, 47);
+  sessionCount = 3;
+
+  page = scene >= 3 ? 1 : 0;                       // scenes 3-4 show the Codex page
+  detailIndex = (scene == 2 || scene == 4) ? 0 : -1;  // scenes 2 and 4 open a session
+  detailShownAt = millis();
+}
+
+static void updateDemo(uint32_t now) {
+  bool linked = everConnected && (now - lastMessageAt < LINK_TIMEOUT_MS);
+  if (linked) {
+    unlinkedSince = 0;
+    return;
+  }
+  if (unlinkedSince == 0) unlinkedSince = now ? now : 1;
+  if (now - unlinkedSince < DEMO_DELAY_MS) return;
+
+  int scene = ((now - unlinkedSince - DEMO_DELAY_MS) / DEMO_SCENE_MS) % 5;
+  if (!demoActive || scene != demoScene) {
+    demoActive = true;
+    demoScene = scene;
+    showDemoScene(scene);
+  }
 }
 
 // ---- Drawing ----------------------------------------------------------------
@@ -390,8 +452,9 @@ static void render(uint32_t now) {
   canvas.fillScreen(TFT_BLACK);
   bool linked = everConnected && (now - lastMessageAt < LINK_TIMEOUT_MS);
 
+  bool showing = linked || demoActive;
   bool attention = false, active = false;
-  if (linked) {
+  if (showing) {
     for (int i = 0; i < sessionCount; i++) {
       if (sessions[i].state == 'a') attention = true;
       if (sessions[i].state != 'i') active = true;
@@ -400,8 +463,9 @@ static void render(uint32_t now) {
   // Dimmer when nothing is happening, which also stretches the battery.
   M5.Display.setBrightness(attention ? 255 : active ? 150 : 50);
 
-  if (linked) drawPage(now);
+  if (showing) drawPage(now);
   else drawWaiting(now);
+  if (demoActive && !linked) drawText("DEMO", 70, 19, &fonts::Font2, color(C_AMBER));
   canvas.pushSprite(0, 0);
 }
 
@@ -423,6 +487,7 @@ void loop() {
   readSerial();
   readButtons(now);
   readBattery(now);
+  updateDemo(now);
   if (now - lastFrame >= 50) {
     lastFrame = now;
     render(now);

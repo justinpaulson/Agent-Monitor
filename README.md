@@ -15,6 +15,9 @@ session needs you.
   shows time spent working, tokens used (not counting cache reads), files
   changed and tool calls.
 
+With no Mac sending it data for 15 seconds, the display plays a short demo
+(marked "DEMO") so it looks alive straight out of the box.
+
 ## Hardware
 
 One [M5StickS3](https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit)
@@ -71,6 +74,12 @@ Keychain. Remove it again with `--remove`.
 
 Open http://127.0.0.1:47800 for a simulator of the display, with buttons to
 fake sessions. It works without the hardware.
+
+## Giving one away
+
+Flash the device, then print [docs/setup-card.html](docs/setup-card.html): a
+two-sided 6 × 4 inch card with setup steps, a guide to the screen and a QR
+code to this repo.
 
 ## Settings
 

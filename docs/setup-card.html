@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Monitor setup card</title>
+<style>
+  /* Prints as a two-sided 6 x 4 inch card: page 1 is the front, page 2 the back. */
+  @page { size: 6in 4in; margin: 0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #d8d8dc; font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; color: #16161a; }
+  .card { width: 6in; height: 4in; margin: 0.3in auto; padding: 0.26in 0.36in; overflow: hidden; page-break-after: always;
+          box-shadow: 0 4px 18px #0003; display: flex; gap: 0.3in; }
+  .front { background: #16161a; color: #f2f2f5; align-items: center; }
+  .back { background: #fff; }
+  h1 { margin: 0 0 0.08in; font-size: 30px; letter-spacing: -0.5px; }
+  h2 { margin: 0 0 0.07in; font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase; color: #b4532f; }
+  p { margin: 0 0 0.1in; font-size: 12px; line-height: 1.4; }
+  .tagline { font-size: 14px; color: #c8c8d2; }
+  .needs { margin-top: 0.18in; font-size: 11px; color: #9a9aa8; }
+  .legend { list-style: none; margin: 0; padding: 0; font-size: 11.5px; line-height: 1.35; }
+  .legend li { display: flex; gap: 0.09in; margin-bottom: 0.055in; align-items: baseline; }
+  .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; transform: translateY(1px); }
+  .key { flex: none; min-width: 9px; font-weight: 700; }
+  ol { margin: 0; padding-left: 0.2in; font-size: 11.5px; line-height: 1.4; }
+  ol li { margin-bottom: 0.07in; }
+  code { display: block; margin-top: 3px; padding: 4px 6px; border-radius: 4px; background: #f0f0f3;
+         font: 9.5px/1.35 ui-monospace, Menlo, monospace; word-break: break-all; }
+  .col { flex: 1; min-width: 0; }
+  .qr { flex: none; width: 1.3in; text-align: center; font-size: 9.5px; color: #55555f; }
+  .qr svg { width: 1.3in; height: 1.3in; display: block; margin-bottom: 0.06in; }
+  .device { flex: none; width: 1.25in; }
+  @media print {
+    body { background: none; }
+    .card { margin: 0; box-shadow: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+
+<section class="card front">
+  <!-- A drawing of the screen, matching the firmware's layout. -->
+  <svg class="device" viewBox="0 0 159 300" role="img" aria-label="The Agent Monitor screen">
+    <rect width="159" height="300" rx="18" fill="#2a2a31"/>
+    <rect x="12" y="14" width="135" height="240" rx="6" fill="#000"/>
+    <g transform="translate(12 14)" font-family="Helvetica, Arial, sans-serif">
+      <circle cx="21" cy="19" r="11" fill="none" stroke="#d97757" stroke-width="3" stroke-dasharray="2.2 3.6"/>
+      <rect x="105.500" y="13.500" width="19" height="10" fill="none" stroke="#3cd26e"/><rect x="107" y="15" width="13" height="7" fill="#3cd26e"/>
+      <text x="8" y="52" font-size="11" fill="#828291">WEEK</text><text x="127" y="52" font-size="11" fill="#bebecd" text-anchor="end">62%</text>
+      <rect x="8" y="57" width="119" height="7" rx="3" fill="#26262c"/><rect x="8" y="57" width="74" height="7" rx="3" fill="#d97757"/>
+      <text x="8" y="82" font-size="11" fill="#828291">5 HR</text><text x="127" y="82" font-size="11" fill="#bebecd" text-anchor="end">45%</text>
+      <rect x="8" y="87" width="119" height="6" rx="3" fill="#26262c"/><rect x="8" y="87" width="54" height="6" rx="3" fill="#8d4d38"/>
+      <rect x="5" y="108" width="125" height="110" rx="8" fill="none" stroke="#ffb000" stroke-width="2"/>
+      <text x="67" y="156" font-size="46" font-weight="700" fill="#ffb000" text-anchor="middle">1</text>
+      <text x="67" y="185" font-size="13" font-weight="700" fill="#ffb000" text-anchor="middle">NEEDS YOU</text>
+      <text x="67" y="205" font-size="12" fill="#aaaab9" text-anchor="middle">web-app</text>
+      <circle cx="60" cy="232" r="3" fill="#fff"/><circle cx="74" cy="232" r="3" fill="#464650"/>
+    </g>
+    <rect x="12" y="264" width="135" height="24" rx="8" fill="#3a3a44"/>
+  </svg>
+  <div class="col">
+    <h1>Agent Monitor</h1>
+    <p class="tagline">A tiny desk display for your AI coding agents. See what Claude Code and Codex are doing, how much of your plan is left, and when one of them needs you.</p>
+    <p class="needs">Works with a Mac running Claude Code or Codex.</p>
+  </div>
+</section>
+
+<section class="card back">
+  <div class="col">
+    <h2>Set it up</h2>
+    <ol>
+      <li>Plug it into your Mac with the USB-C cable.</li>
+      <li>In Terminal, get the software and install it:
+        <code>git clone https://github.com/justinpaulson/Agent-Monitor && cd Agent-Monitor && node bin/install.mjs</code></li>
+      <li>For the Claude usage bars, sign in once:
+        <code>node bin/claude-login.mjs</code></li>
+    </ol>
+    <p style="font-size:10.5px;color:#55555f;margin-top:0.1in">Needs Node.js. Start a new Claude Code or Codex session and it appears on the screen. Until it is set up, the display plays a demo.</p>
+  </div>
+  <div class="col">
+    <h2>Reading the screen</h2>
+    <ul class="legend">
+      <li><span class="key">▬</span><span>Bars: how much of your weekly and 5-hour allowance is <b>left</b></span></li>
+      <li><span class="dot" style="background:#4696ff"></span><span>Blue: working</span></li>
+      <li><span class="dot" style="background:#ffb000"></span><span>Amber glow: needs you</span></li>
+      <li><span class="dot" style="background:#3cd26e"></span><span>Green: done</span></li>
+      <li><span class="key">B</span><span>Side button: switch between Claude and Codex</span></li>
+      <li><span class="key">A</span><span>Front button: step through sessions for time, tokens and files changed</span></li>
+    </ul>
+  </div>
+  <div class="qr"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 33 33" class="segno"><path class="qrline" stroke="#111" d="M0 0.5h7m3 0h3m4 0h1m1 0h2m2 0h1m2 0h7m-33 1h1m5 0h1m1 0h1m1 0h1m3 0h3m1 0h1m2 0h4m1 0h1m5 0h1m-33 1h1m1 0h3m1 0h1m1 0h1m1 0h1m7 0h3m1 0h1m1 0h1m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m2 0h2m1 0h3m2 0h1m4 0h1m1 0h1m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m3 0h1m1 0h4m1 0h3m2 0h1m1 0h1m1 0h1m1 0h3m1 0h1m-33 1h1m5 0h1m4 0h1m3 0h3m1 0h1m1 0h2m1 0h1m1 0h1m5 0h1m-33 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-23 1h2m2 0h1m1 0h3m4 0h2m-24 1h3m1 0h2m3 0h3m2 0h8m1 0h1m5 0h2m-31 1h3m12 0h1m2 0h3m1 0h1m2 0h2m1 0h4m-30 1h1m2 0h1m1 0h3m1 0h1m1 0h3m3 0h1m1 0h2m1 0h1m1 0h3m1 0h2m-33 1h5m2 0h1m1 0h1m1 0h3m2 0h1m5 0h1m3 0h2m1 0h1m1 0h2m-33 1h2m2 0h1m1 0h1m1 0h1m1 0h2m1 0h1m4 0h3m2 0h3m1 0h3m1 0h2m-33 1h3m1 0h1m2 0h2m1 0h1m1 0h1m2 0h1m1 0h1m1 0h1m1 0h1m2 0h1m2 0h1m1 0h1m1 0h1m-28 1h1m1 0h1m1 0h1m2 0h1m1 0h2m1 0h6m2 0h1m1 0h2m-28 1h1m1 0h4m3 0h2m1 0h2m1 0h1m1 0h1m3 0h1m1 0h1m1 0h3m1 0h2m-31 1h2m4 0h1m1 0h1m1 0h4m2 0h8m1 0h2m1 0h3m-31 1h1m2 0h3m1 0h3m1 0h5m1 0h1m2 0h7m1 0h2m1 0h2m-33 1h3m3 0h1m1 0h2m2 0h1m2 0h1m2 0h1m1 0h3m1 0h5m1 0h2m-32 1h4m3 0h1m6 0h2m1 0h3m2 0h3m3 0h1m2 0h2m-31 1h3m1 0h2m1 0h2m1 0h1m1 0h1m1 0h1m8 0h1m1 0h1m1 0h4m-33 1h2m1 0h1m1 0h1m1 0h2m1 0h5m2 0h5m1 0h1m2 0h1m3 0h1m1 0h1m-31 1h2m1 0h3m2 0h3m1 0h1m3 0h1m1 0h2m1 0h4m4 0h2m-32 1h2m1 0h2m1 0h2m1 0h2m1 0h4m1 0h1m1 0h1m5 0h2m1 0h1m1 0h2m-33 1h1m1 0h2m2 0h2m2 0h2m1 0h3m1 0h3m2 0h1m1 0h6m1 0h2m-25 1h2m6 0h1m1 0h4m2 0h1m3 0h2m-30 1h7m2 0h3m1 0h1m2 0h5m2 0h2m1 0h1m1 0h1m-29 1h1m5 0h1m1 0h1m2 0h2m1 0h2m1 0h1m2 0h5m3 0h3m-31 1h1m1 0h3m1 0h1m4 0h1m1 0h2m4 0h10m1 0h3m-33 1h1m1 0h3m1 0h1m1 0h3m1 0h1m2 0h1m4 0h4m3 0h1m1 0h1m1 0h2m-33 1h1m1 0h3m1 0h1m1 0h1m2 0h3m1 0h1m2 0h1m1 0h1m1 0h1m3 0h2m1 0h2m-31 1h1m5 0h1m1 0h1m3 0h1m2 0h3m1 0h1m2 0h2m1 0h1m1 0h2m3 0h1m-33 1h7m2 0h1m1 0h4m6 0h1m1 0h1m2 0h1m1 0h1m1 0h1"/></svg>github.com/justinpaulson/<br>Agent-Monitor</div>
+</section>
+
+</body>
+</html>
