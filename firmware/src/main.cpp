@@ -86,6 +86,13 @@ static int detailIndex = -1;  // -1 = summary view, else index within this agent
 static uint32_t detailShownAt = 0;
 static bool hadAttention[AGENT_COUNT] = {false, false};
 
+// The time the current pass of loop() started. Everything that records "when"
+// uses this, not a fresh reading: a stamp taken later in the same pass would be
+// ahead of the time the rest of the pass compares against, and the unsigned
+// subtraction would wrap round to "ages ago" (the screen then showed "lost
+// connection" for a moment every time data arrived).
+static uint32_t tick = 0;
+
 static bool onBattery = false;       // running without USB power
 static uint32_t lastActivityAt = 0;  // last button press or change in what the screen shows
 static uint32_t shownSignature = 0;  // fingerprint of the sessions on screen, to spot changes
@@ -256,7 +263,7 @@ static void handleLine(const char *line, bool fromUsb) {
   }
   if (signature != shownSignature) {
     shownSignature = signature;
-    lastActivityAt = millis();
+    lastActivityAt = tick;
   }
   frameWanted = true;
 
@@ -266,7 +273,7 @@ static void handleLine(const char *line, bool fromUsb) {
     usageSession[i] = doc["u"][key][1] | -1;
   }
 
-  lastMessageAt = millis();
+  lastMessageAt = tick;
   everConnected = true;
   followAttention();
   if (detailIndex >= countFor(AGENT_IDS[page])) detailIndex = -1;
@@ -488,7 +495,7 @@ static void demoSession(int i, char agent, char state, const char *name, int32_t
 // A short loop that walks through what the display can show.
 static void showDemoScene(int scene) {
   demoHint = scene == 5;
-  lastActivityAt = millis();  // the demo keeps the screen awake
+  lastActivityAt = tick;  // the demo keeps the screen awake
   frameWanted = true;
   usageWeek[0] = 38;
   usageSession[0] = 55;
@@ -502,7 +509,7 @@ static void showDemoScene(int scene) {
 
   page = scene >= 3 ? 1 : 0;                       // scenes 3-4 show the Codex page
   detailIndex = (scene == 2 || scene == 4) ? 0 : -1;  // scenes 2 and 4 open a session
-  detailShownAt = millis();
+  detailShownAt = tick;
 }
 
 static void updateDemo(uint32_t now) {
@@ -796,6 +803,7 @@ void setup() {
 void loop() {
   static uint32_t lastFrame = 0;
   uint32_t now = millis();
+  tick = now;
   M5.update();
   readSerial();
   readBluetooth();
