@@ -497,6 +497,8 @@ static void watchUsbPower(uint32_t now) {
 
 // ---- Demo mode --------------------------------------------------------------
 static bool demoHint = false;  // the demo's "how to set me up" screen
+static uint32_t demoHoldUntil = 0;  // the demo leaves the page alone until this time
+static const uint32_t DEMO_HOLD_MS = 30000;
 
 static void demoSession(int i, char agent, char state, const char *name, int32_t seconds, int32_t tokens,
                         int16_t files, int16_t tools) {
@@ -510,10 +512,8 @@ static void demoSession(int i, char agent, char state, const char *name, int32_t
 }
 
 // A short loop that walks through what the display can show.
-static void showDemoScene(int scene) {
-  demoHint = scene == 5;
-  lastActivityAt = tick;  // the demo keeps the screen awake
-  frameWanted = true;
+// The sample sessions and usage for a scene, without touching which page shows.
+static void loadDemoData(int scene) {
   usageWeek[0] = 38;
   usageSession[0] = 55;
   usageWeek[1] = 22;
@@ -523,7 +523,13 @@ static void showDemoScene(int scene) {
   demoSession(1, 'c', 'w', "api-server", 215, 12900, 2, 9);
   demoSession(2, 'x', 'd', "mobile-app", 1560, 96400, 11, 47);
   sessionCount = 3;
+}
 
+static void showDemoScene(int scene) {
+  demoHint = scene == 5;
+  lastActivityAt = tick;  // the demo keeps the screen awake
+  frameWanted = true;
+  loadDemoData(scene);
   page = scene >= 3 ? 1 : 0;                       // scenes 3-4 show the Codex page
   detailIndex = (scene == 2 || scene == 4) ? 0 : -1;  // scenes 2 and 4 open a session
   detailShownAt = tick;
@@ -541,9 +547,15 @@ static void updateDemo(uint32_t now) {
   // opening with the extra scene that says how to set it up.
   uint32_t delayMs = pairCode[0] ? DEMO_DELAY_MS : 0;
   if (now - unlinkedSince < delayMs) return;
-  // While someone is looking at the status page, leave it alone.
-  if (page >= AGENT_COUNT && now - lastActivityAt < 30000) {
-    demoActive = false;
+  // After a button press the demo stops turning pages for a while, so the
+  // buttons work normally on the sample data instead of being overridden
+  // every few seconds.
+  if (now < demoHoldUntil) {
+    if (!demoActive) {
+      demoActive = true;
+      loadDemoData(demoScene < 0 ? 0 : demoScene);
+    }
+    demoHint = false;
     return;
   }
 
@@ -859,11 +871,12 @@ static bool render(uint32_t now) {
     return true;
   }
   bool hint = demoActive && !linked && demoHint;
-  bool status = page >= AGENT_COUNT && !demoActive;  // works with no Mac too
+  bool status = page >= AGENT_COUNT;  // works with no Mac too
   if (hint) drawSetupHint();
   else if (showing || status) drawPage(now);
   else drawWaiting(now);
-  if (demoActive && !linked && !hint) drawText("DEMO", 70, 19, &fonts::Font2, color(C_AMBER));
+  // The status page shows the real device, so it is not labelled as demo data.
+  if (demoActive && !linked && !hint && page < AGENT_COUNT) drawText("DEMO", 70, 19, &fonts::Font2, color(C_AMBER));
   canvas.pushSprite(0, 0);
   return true;
 }
@@ -928,6 +941,7 @@ void loop() {
   readSerial();
   readBluetooth();
   readButtons(now);
+  if ((M5.BtnA.wasPressed() || M5.BtnB.wasPressed()) && !isLinked(now)) demoHoldUntil = now + DEMO_HOLD_MS;
   readBattery(now);
   watchUsbPower(now);
   updateDemo(now);

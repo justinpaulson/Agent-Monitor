@@ -64,7 +64,7 @@ let lastMessageAt = 0, everConnected = false;
 let page = 0, detailIndex = -1, detailShownAt = 0;
 let hadAttention = { c: false, x: false };
 let hooksSeen = [0, 0], deviceAttached = false, helperAttached = false, pairCode = '';
-let demoActive = false, demoScene = -1, unlinkedSince = 0;
+let demoActive = false, demoScene = -1, unlinkedSince = 0, demoHoldUntil = 0;
 const DEMO_DELAY_MS = 15000, DEMO_SCENE_MS = 4000;
 const battery = { level: 82, charging: true }; // the real device reads its own battery
 
@@ -279,6 +279,8 @@ function updateDemo(now, linked) {
   if (linked) { unlinkedSince = 0; return; }
   if (!unlinkedSince) unlinkedSince = now;
   if (now - unlinkedSince < DEMO_DELAY_MS) return;
+  // After a button press the demo stops turning pages for a while.
+  if (now < demoHoldUntil) return;
   const scene = Math.floor((now - unlinkedSince - DEMO_DELAY_MS) / DEMO_SCENE_MS) % 6;
   if (!demoActive || scene !== demoScene) {
     demoActive = true;
@@ -295,7 +297,7 @@ function render() {
   if (detailIndex >= 0 && now - detailShownAt > 10000) detailIndex = -1;
 
   updateDemo(now, linked);
-  if (demoActive && !linked && demoScene === 5) {
+  if (demoActive && !linked && demoScene === 5 && now >= demoHoldUntil) {
     // An unpaired device adds a "how to set me up" screen to the demo.
     drawBattery();
     text('SET ME UP', CX, 64, BOLD, rgb(STATE_RGB.a));
@@ -344,8 +346,9 @@ function followAttention() {
   });
 }
 
-document.getElementById('btnA').addEventListener('click', nextSession);
-document.getElementById('btnB').addEventListener('click', switchPage);
+const press = (action) => () => { demoHoldUntil = performance.now() + 30000; action(); };
+document.getElementById('btnA').addEventListener('click', press(nextSession));
+document.getElementById('btnB').addEventListener('click', press(switchPage));
 window.addEventListener('keydown', (e) => {
   if (e.key === 'a' || e.key === 'A') nextSession();
   if (e.key === 'b' || e.key === 'B' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') switchPage();
