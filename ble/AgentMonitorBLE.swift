@@ -2,8 +2,12 @@
 //
 // Follows the daemon's live stream (GET /stream) and forwards each line to the
 // paired device over Bluetooth LE, using the Nordic UART Service. It only
-// connects to the device whose name carries this Mac's pairing code (see
+// connects to a device that is advertising this Mac's pairing code (see
 // daemon/pairing.mjs), which the device learns the first time it is plugged in.
+//
+// The code is read from the advertisement itself (its manufacturer data), never
+// from the device's name: macOS remembers the name a device had the last time
+// it connected, so a device since paired with another Mac would still match.
 //
 // This is a separate little app, not part of the Node daemon, because macOS
 // only grants Bluetooth access to an app bundle that declares why it wants it.
@@ -28,6 +32,7 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, URLS
   private var peripheral: CBPeripheral?
   private var rx: CBCharacteristic?
   private var deviceName: String?
+  private var pairingData: Data?  // what a paired device broadcasts: marker bytes + pairing code
 
   private var pending: Data?  // newest line not yet sent; older unsent lines are dropped
   private var sending: Data?  // what is left of the line being written
@@ -46,12 +51,13 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, URLS
     let task = URLSession.shared.dataTask(with: URL(string: "\(daemon)/ble-config")!) { data, _, _ in
       DispatchQueue.main.async {
         let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        guard let name = json?["name"] as? String else {
+        guard let name = json?["name"] as? String, let code = Link.pairingBytes(from: name) else {
           DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay) { self.fetchDeviceName() }
           return
         }
         if name != self.deviceName { log("looking for \(name)") }
         self.deviceName = name
+        self.pairingData = code
         self.scan()
         self.followStream()
       }
@@ -80,6 +86,20 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, URLS
     DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay) { self.fetchDeviceName() }
   }
 
+  // "AgentMon-5c3486c9" -> FF FF 5C 34 86 C9. FFFF is the manufacturer id
+  // reserved for devices without one; the rest is the pairing code.
+  static func pairingBytes(from name: String) -> Data? {
+    guard let hex = name.split(separator: "-").last, hex.count == 8 else { return nil }
+    var bytes: [UInt8] = [0xFF, 0xFF]
+    var rest = Substring(hex)
+    while !rest.isEmpty {
+      guard let byte = UInt8(rest.prefix(2), radix: 16) else { return nil }
+      bytes.append(byte)
+      rest = rest.dropFirst(2)
+    }
+    return Data(bytes)
+  }
+
   // MARK: Bluetooth
 
   func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -100,8 +120,8 @@ final class Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, URLS
 
   func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                       advertisementData: [String: Any], rssi RSSI: NSNumber) {
-    let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name
-    guard name == deviceName, self.peripheral == nil else { return }
+    let broadcast = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+    guard let pairingData, broadcast == pairingData, self.peripheral == nil else { return }
     central.stopScan()
     self.peripheral = peripheral
     peripheral.delegate = self

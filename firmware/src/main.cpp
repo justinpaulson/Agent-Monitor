@@ -19,8 +19,10 @@
 // Data arrives the same way over USB serial or Bluetooth. Bluetooth has to be
 // paired once over USB: lines sent over USB carry a pairing code ("k"), which
 // the device saves and then advertises as part of its Bluetooth name
-// ("AgentMon-<code>"). The Mac only connects to the name carrying its own
-// code, so a device never shows a stranger's sessions.
+// ("AgentMon-<code>") and in its advertisement. The Mac only connects to a
+// device advertising its own code, and the device drops any Bluetooth line
+// that does not carry the code it was paired with, so it never shows a
+// stranger's sessions.
 //
 // Until it has been paired, the device also shows up on the Mac as a small USB
 // drive called AGENTMON holding the installer (see drive/ and tools/make_drive.py).
@@ -111,6 +113,7 @@ static Preferences prefs;
 static char pairCode[12] = "";               // empty = never paired, so Bluetooth stays off
 static StreamBufferHandle_t bleBytes = nullptr;  // bytes handed from the Bluetooth task to loop()
 static volatile bool bleConnected = false;
+static volatile uint16_t bleConnHandle = 0;
 
 // ---- Screen layout ----------------------------------------------------------
 static const int W = 135, H = 240, CX = 67, MARGIN = 8;
@@ -203,7 +206,14 @@ static void handleLine(const char *line, bool fromUsb) {
     ESP.restart();
   }
   if (list.isNull()) return;
-  if (fromUsb) applyPairCode(doc["k"] | "");
+  if (fromUsb) {
+    applyPairCode(doc["k"] | "");
+  } else if (strcmp(doc["k"] | "", pairCode) != 0) {
+    // A Mac this device is not paired with. Ignore it and hang up, so the
+    // right Mac can connect.
+    NimBLEDevice::getServer()->disconnect(bleConnHandle);
+    return;
+  }
 
   if (demoActive) {
     demoActive = false;
@@ -278,7 +288,10 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
 };
 
 class ServerCallbacks : public NimBLEServerCallbacks {
-  void onConnect(NimBLEServer *, NimBLEConnInfo &) override { bleConnected = true; }
+  void onConnect(NimBLEServer *, NimBLEConnInfo &info) override {
+    bleConnHandle = info.getConnHandle();
+    bleConnected = true;
+  }
   void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int) override { bleConnected = false; }
 };
 
@@ -292,6 +305,14 @@ static void advertise() {
   adv->enableScanResponse(true);  // the name is too long to share a packet with the service id
   adv->addServiceUUID(BLE_SERVICE_UUID);
   adv->setName(name);
+  // The pairing code also goes in the main packet as manufacturer data (id FFFF,
+  // then the code's four bytes). This is what the Mac matches on.
+  uint8_t pairing[6] = {0xFF, 0xFF, 0, 0, 0, 0};
+  for (int i = 0; i < 4; i++) {
+    char byteHex[3] = {pairCode[i * 2], pairCode[i * 2 + 1], 0};
+    pairing[2 + i] = (uint8_t)strtoul(byteHex, nullptr, 16);
+  }
+  adv->setManufacturerData(pairing, sizeof(pairing));
   adv->start();
 }
 
