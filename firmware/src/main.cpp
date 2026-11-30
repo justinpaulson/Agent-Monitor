@@ -33,6 +33,7 @@
 #include <Preferences.h>
 #include <USB.h>
 #include <USBMSC.h>
+#include <tusb.h>
 #include <freertos/stream_buffer.h>
 #include "logos.h"
 #include "usb_drive.h"
@@ -377,6 +378,46 @@ static void startSetupDrive() {
   setupDrive->begin(USB_DRIVE_SECTOR_COUNT, USB_DRIVE_SECTOR_SIZE);
 }
 
+// ---- USB plug-in detection --------------------------------------------------
+// A device that is already running on its battery is not noticed by the Mac
+// when the cable goes in: USB only comes up if the cable was there at start-up.
+// So watch for USB power arriving, and if the Mac has not picked the device up
+// shortly afterwards, re-announce it, and failing that restart (which works).
+// The restart happens at most once per plug-in, so a plain charger cannot
+// cause a restart loop: after it, power is already present and nothing arrives.
+static void watchUsbPower(uint32_t now) {
+  static uint32_t lastCheck = 0, pluggedAt = 0;
+  static bool known = false, powered = false;
+  static int stage = 0;  // 0 idle, 1 waiting, 2 re-announced
+  if (now - lastCheck < 500) return;
+  lastCheck = now;
+
+  bool present = M5.Power.getVBUSVoltage() > 4000;
+  if (!known) {
+    known = true;
+    powered = present;
+    return;
+  }
+  if (present && !powered) {
+    pluggedAt = now;
+    stage = 1;
+  }
+  if (!present) stage = 0;
+  powered = present;
+
+  if (stage == 0) return;
+  if (tud_mounted()) {
+    stage = 0;
+  } else if (stage == 1 && now - pluggedAt > 1500) {
+    tud_disconnect();
+    delay(250);
+    tud_connect();
+    stage = 2;
+  } else if (stage == 2 && now - pluggedAt > 5000) {
+    ESP.restart();
+  }
+}
+
 // ---- Demo mode --------------------------------------------------------------
 static bool demoHint = false;  // the demo's "how to set me up" screen
 
@@ -668,6 +709,7 @@ void loop() {
   readBluetooth();
   readButtons(now);
   readBattery(now);
+  watchUsbPower(now);
   updateDemo(now);
   if (now - lastFrame >= 50) {
     lastFrame = now;
