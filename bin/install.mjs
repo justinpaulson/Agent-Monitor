@@ -65,6 +65,16 @@ function updateStatusLine(config, touched) {
   }
 }
 
+// One hook: run the forwarder, and give up after 3 seconds.
+// Codex lists new hooks for approval (/hooks) and shows this label there and
+// while the hook runs, so people can see what it is for. Claude Code would
+// show it as a status line on every tool call, so it is left off there.
+function hookEntry(agent) {
+  const entry = { type: 'command', command: `${NOTIFY} ${agent}`, timeout: 3 };
+  if (agent === 'codex') entry.statusMessage = 'Agent Monitor';
+  return entry;
+}
+
 const isOurs = (group) => (group.hooks || []).some((h) => typeof h.command === 'string' && h.command.includes(NOTIFY));
 
 function updateHooks({ agent, file, events }) {
@@ -89,9 +99,7 @@ function updateHooks({ agent, file, events }) {
   }
   if (!uninstall) {
     for (const event of events) {
-      (config.hooks[event] ||= []).push({
-        hooks: [{ type: 'command', command: `${NOTIFY} ${agent}`, timeout: 3 }],
-      });
+      (config.hooks[event] ||= []).push({ hooks: [hookEntry(agent)] });
       touched.push(event);
     }
   }
