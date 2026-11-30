@@ -93,6 +93,7 @@ static bool hadAttention[AGENT_COUNT] = {false, false};
 // connection" for a moment every time data arrived).
 static uint32_t tick = 0;
 
+static uint32_t chargeSplashUntil = 0;  // show the charging screen until this time
 static bool onBattery = false;       // running without USB power
 static uint32_t lastActivityAt = 0;  // last button press or change in what the screen shows
 static uint32_t shownSignature = 0;  // fingerprint of the sessions on screen, to spot changes
@@ -456,11 +457,16 @@ static void watchUsbPower(uint32_t now) {
   if (!known) {
     known = true;
     powered = present;
+    if (present) chargeSplashUntil = now + 2500;  // started up on USB power
+    frameWanted = true;
     return;
   }
   if (present && !powered) {
     pluggedAt = now;
     stage = 1;
+    chargeSplashUntil = now + 2500;
+    lastActivityAt = tick;  // also wakes a sleeping screen
+    frameWanted = true;
   }
   if (!present) stage = 0;
   powered = present;
@@ -571,15 +577,45 @@ static void usageRow(const char *label, int used, int y, int height, uint16_t fg
   }
 }
 
+// A lightning bolt centred on (cx, cy); `size` is half its height.
+static void drawBolt(int cx, int cy, float size, uint16_t fg) {
+  canvas.fillTriangle(cx + 0.25f * size, cy - size, cx - 0.6f * size, cy + 0.15f * size, cx + 0.1f * size,
+                      cy + 0.15f * size, fg);
+  canvas.fillTriangle(cx - 0.25f * size, cy + size, cx + 0.6f * size, cy - 0.15f * size, cx - 0.1f * size,
+                      cy - 0.15f * size, fg);
+}
+
 static void drawBattery() {
   // A small blue dot shows the Mac is connected over Bluetooth.
   if (bleConnected) canvas.fillCircle(W - MARGIN - 31, 18, 3, color(C_BLUE));
   if (batteryLevel < 0) return;
   int x = W - MARGIN - 22, y = 13;
-  uint16_t fg = batteryCharging ? color(C_GREEN) : batteryLevel <= 15 ? color(C_RED) : color(C_LIGHT);
+  bool powered = !onBattery;
+  uint16_t fg = powered ? color(C_GREEN) : batteryLevel <= 15 ? color(C_RED) : color(C_LIGHT);
   canvas.drawRect(x, y, 20, 11, fg);
   canvas.fillRect(x + 20, y + 3, 2, 5, fg);
-  canvas.fillRect(x + 2, y + 2, 16 * batteryLevel / 100, 7, fg);
+  // On USB power the level is drawn dimmer with a white bolt over it.
+  canvas.fillRect(x + 2, y + 2, 16 * batteryLevel / 100, 7, powered ? color(C_GREEN, 0.5f) : fg);
+  if (powered) drawBolt(x + 10, y + 5, 5, TFT_WHITE);
+}
+
+// Shown for a moment when power is connected, so it is obvious it is charging.
+static void drawChargeSplash() {
+  int w = 72, h = 38, x = CX - w / 2 - 2, y = 84;
+  uint16_t green = color(C_GREEN);
+  canvas.drawRoundRect(x, y, w, h, 5, green);
+  canvas.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 4, green);
+  canvas.fillRoundRect(x + w, y + 11, 5, 16, 2, green);
+  if (batteryLevel > 0) canvas.fillRoundRect(x + 5, y + 5, (w - 10) * batteryLevel / 100, h - 10, 2, color(C_GREEN, 0.5f));
+  drawBolt(x + w / 2, y + h / 2, 14, TFT_WHITE);
+
+  bool full = batteryLevel >= 99 && !batteryCharging;
+  drawText(full ? "CHARGED" : "CHARGING", CX, 146, &fonts::FreeSansBold9pt7b, green);
+  if (batteryLevel >= 0) {
+    char pct[8];
+    snprintf(pct, sizeof(pct), "%d%%", batteryLevel);
+    drawText(pct, CX, 170, &fonts::FreeSansBold9pt7b, TFT_WHITE);
+  }
 }
 
 static void formatDuration(int32_t seconds, char *out, size_t size) {
@@ -739,6 +775,11 @@ static bool render(uint32_t now) {
   else M5.Display.setBrightness(attention ? 255 : active ? 150 : 50);
 
   canvas.fillScreen(TFT_BLACK);
+  if (now < chargeSplashUntil && !attention) {
+    drawChargeSplash();
+    canvas.pushSprite(0, 0);
+    return true;
+  }
   bool hint = demoActive && !linked && demoHint;
   if (hint) drawSetupHint();
   else if (showing) drawPage(now);
