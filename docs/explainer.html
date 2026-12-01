@@ -77,6 +77,10 @@
   dt { font-weight: 600; }
   dd { margin: 0; color: var(--muted); }
   video { width: 100%; border-radius: 10px; background: #000; display: block; }
+  .teaser { aspect-ratio: 16 / 9; margin-bottom: 40px; }
+  .specs { grid-template-columns: 5.5em minmax(0, 1fr); gap: 6px 16px; font-size: 0.95rem; }
+  .specs dt { font: 600 0.72rem/1.9 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .specs dd { color: var(--fg); }
   footer { margin-top: 56px; color: var(--muted); font-size: 0.85rem; }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -87,6 +91,9 @@
 </style>
 
 <div class="wrap">
+  <!-- The teaser plays by itself, silently, as soon as the page opens. -->
+  <video id="video" class="teaser" src="demo.mp4" poster="poster.jpg" controls autoplay muted loop playsinline preload="metadata"
+         aria-label="A 50 second clip of Agent Monitor: what it shows, tipping it over, and reprogramming it"></video>
   <header class="hero">
     <div class="device">
       <!-- The screen, drawn to the firmware's layout: 135 x 240 pixels. -->
@@ -144,11 +151,6 @@
   </header>
 
   <section>
-    <h2>See it run</h2>
-    <div class="body"><video id="video" src="demo.mp4" controls muted playsinline preload="metadata"></video></div>
-  </section>
-
-  <section>
     <h2>Reading the screen</h2>
     <div class="body">
       <ul class="legend">
@@ -195,7 +197,16 @@
   <section>
     <h2>Make it yours</h2>
     <div class="body">
-      <p>It is an <a href="https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit">M5StickS3</a>: an ESP32-S3 with a 135 × 240 screen, two buttons, Bluetooth and a battery in one case. Everything on it is open, and you can reflash it with whatever you like.</p>
+      <p>It is an <a href="https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit">M5StickS3</a>: an ESP32-S3 with a 135 × 240 screen, two buttons, Bluetooth and a battery in one case. Everything on it is open: plug it into a Mac and you can reflash it to show whatever you like, such as a clock, the weather, a focus timer or your build status.</p>
+      <dl class="specs">
+        <dt>Brain</dt><dd>ESP32-S3, dual core, 240 MHz</dd>
+        <dt>Memory</dt><dd>8 MB flash, 8 MB RAM</dd>
+        <dt>Screen</dt><dd>1.14 inch colour, 135 × 240</dd>
+        <dt>Radio</dt><dd>Wi-Fi and Bluetooth</dd>
+        <dt>Senses</dt><dd>Motion sensor, microphone, infrared</dd>
+        <dt>Sound</dt><dd>Speaker, and two buttons</dd>
+        <dt>Power</dt><dd>250 mAh battery, USB-C</dd>
+      </dl>
       <ul class="legend">
         <li><span class="key">→</span><span><a href="https://github.com/justinpaulson/Agent-Monitor">The repository</a>, with the full README</span></li>
         <li><span class="key">→</span><span><a href="https://github.com/justinpaulson/Agent-Monitor/tree/main/firmware">Firmware</a>: what draws the screen (PlatformIO, C++)</span></li>

@@ -4,8 +4,22 @@
     {
       "name": "agent-monitor-daemon",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["daemon/server.mjs"],
+      "runtimeArgs": [
+        "daemon/server.mjs"
+      ],
       "port": 47800
+    },
+    {
+      "name": "site",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "47810",
+        "--directory",
+        "docs"
+      ],
+      "port": 47810
     }
   ]
 }
