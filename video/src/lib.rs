@@ -149,12 +149,12 @@ impl Video for AgentmonVideoVideo<'_> {
         // shrinks, a laptop slides in below, and a cable joins the two.
         let desk = ease(t, s[7] + 0.1, 0.8) - ease(t, s[9] - 0.1, 0.7);
         let scale = scale - 0.75 * desk;
-        let centre_x = 610.0 - 50.0 * down + 90.0 * desk;
-        let centre_y = 540.0 + rise - 150.0 * desk;
+        let centre_x = 610.0 - 50.0 * down + 120.0 * desk;
+        let centre_y = 540.0 + rise - 128.0 * desk;
         let port_y = centre_y + 150.0 * scale; // the USB-C port, bottom centre
         let plugged_at = s[7] + 2.0;
         let cable = ease(t, s[7] + 1.1, 0.9); // 0 coiled at the Mac, 1 plugged in
-        let cable_path = format!("M 520 872 C 620 872, {centre_x} 940, {centre_x} {}", port_y + 26.0);
+        let cable_path = format!("M 480 872 C 600 872, {centre_x} 940, {centre_x} {}", port_y + 26.0);
         // A dot of light runs up the cable each time new firmware goes over.
         let sends = flash_times(&s);
         let sending = sends.iter().map(|at| t - at).filter(|d| *d >= -0.28 && *d < 0.0).fold(f32::MIN, f32::max);
@@ -170,6 +170,14 @@ impl Video for AgentmonVideoVideo<'_> {
                     height="10" rx="5" fill={*color} opacity={0.9 * shown} />)
             })
             .collect();
+        // Measuring lines along the top and left edges, so its size is clear
+        // next to the Mac (which is not drawn to scale).
+        let ruler = ease(t, s[8] + 0.9, 0.7) - ease(t, s[9] - 0.5, 0.35);
+        let (half_w, half_h) = (79.5 * scale, 150.0 * scale);
+        let (left, right, top, bottom) = (centre_x - half_w, centre_x + half_w, centre_y - half_h, centre_y + half_h);
+        let (rule_y, rule_x) = (top - 30.0, left - 34.0);
+        let label_y = top + 150.0; // the height label sits above the Mac
+        let grow = |from: f32, to: f32| from + (to - from) * ruler;
         let sent = sends.iter().filter(|at| t >= **at).count();
         let upload = sends.iter().map(|at| t - at).filter(|d| *d >= -0.28 && *d < 0.25).fold(f32::MIN, f32::max);
         let uploading = if upload > f32::MIN { clamp01((upload + 0.28) / 0.28) } else { 0.0 };
@@ -184,7 +192,7 @@ impl Video for AgentmonVideoVideo<'_> {
                 </defs>
                 <rect width="1920" height="1080" fill={BG} />
                 <circle cx={centre_x} cy={centre_y} r="620" fill="url(#halo)" opacity={glow_opacity} />
-                <g opacity={desk} transform={format!("translate({} {})", -220.0 * (1.0 - desk), 60.0 * (1.0 - desk))}>
+                <g opacity={desk} transform={format!("translate({} {})", -40.0 - 220.0 * (1.0 - desk), 60.0 * (1.0 - desk))}>
                     <rect x="60" y="560" width="440" height="290" rx="16" fill="#2a2a31" />
                     <rect x="74" y="574" width="412" height="262" rx="6" fill="#0b0c10" />
                     <circle cx="92" cy="590" r="4" fill="#ff5f57" />
@@ -202,6 +210,15 @@ impl Video for AgentmonVideoVideo<'_> {
                     <rect x={centre_x - 13.0} y={port_y + 2.0 + (1.0 - cable) * 40.0} width="26" height="30" rx="5" fill="#c9cbd6" opacity={clamp01(cable * 4.0 - 3.0)} />
                     <path d={cable_path} fill="none" stroke={GREEN} stroke-width="7" stroke-linecap="round"
                         pathLength="1" stroke-dasharray="0.08 2" stroke-dashoffset={-spark} opacity={if spark >= 0.0 { 1.0 } else { 0.0 }} />
+                </g>
+                <g opacity={clamp01(ruler * 3.0)} stroke={LIGHT} stroke-width="3" stroke-linecap="round" font-family={FONT} font-weight={WEIGHT}>
+                    <path d={format!("M {left} {} V {}  M {right} {} V {}", rule_y - 12.0, rule_y + 12.0, rule_y - 12.0, rule_y + 12.0)} />
+                    <path d={format!("M {left} {rule_y} H {}  M {right} {rule_y} H {}", grow(left, centre_x - 84.0), grow(right, centre_x + 84.0))} />
+                    <path d={format!("M {} {top} H {}  M {} {bottom} H {}", rule_x - 12.0, rule_x + 12.0, rule_x - 12.0, rule_x + 12.0)} />
+                    <path d={format!("M {rule_x} {top} V {}  M {rule_x} {bottom} V {}", grow(top, label_y - 84.0), grow(bottom, label_y + 84.0))} />
+                    <text x={centre_x} y={rule_y + 13.0} text-anchor="middle" font-size="38" stroke="none" fill={TEXT} opacity={ruler}>"2.4 cm"</text>
+                    <text x={rule_x} y={label_y + 13.0} text-anchor="middle" font-size="38" stroke="none" fill={TEXT} opacity={ruler}
+                        transform={format!("rotate(-90 {rule_x} {label_y})")}>"4.8 cm"</text>
                 </g>
                 <g transform={format!("translate({centre_x} {centre_y}) rotate({angle}) scale({scale}) translate(-79.5 -150)")}>
                     <rect x="157" y="62" width="7" height="46" rx="3" fill={if side_pressed { "#8a8a98" } else { "#3a3a44" }} />
