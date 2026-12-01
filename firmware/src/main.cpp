@@ -57,7 +57,7 @@ struct Rgb {
 };
 
 static const int MAX_SESSIONS = 12;
-static const char *FIRMWARE_VERSION = "1.3";
+static const char *FIRMWARE_VERSION = "1.4";
 
 static const int AGENT_COUNT = 2;
 static const int PAGE_COUNT = AGENT_COUNT + 2;  // the overview, one page per agent, then the status page
@@ -75,8 +75,14 @@ static const uint32_t DEMO_SCENE_MS = 4000;
 
 // Power saving. The battery is small (250 mAh), so on battery the screen sleeps
 // when nothing is changing and the device switches itself off when no Mac is around.
-static const uint32_t SCREEN_SLEEP_MS = 45000;        // on battery: screen off after this long with no change
-static const uint32_t POWER_OFF_MS = 5 * 60 * 1000;  // on battery with no Mac for this long: switch off
+static const uint32_t SCREEN_DIM_MS = 60 * 1000;        // on battery: dim after this long with no change
+static const uint32_t SCREEN_SLEEP_MS = 5 * 60 * 1000;  // on battery: screen off after this long with no change
+static const uint32_t POWER_OFF_MS = 5 * 60 * 1000;     // never set up, on battery, for this long: switch off
+static const int POWER_OFF_LEVEL = 3;                   // set up, on battery: switch off at this battery percent
+// Which screen rotation is the right way up when gravity pulls along the
+// motion sensor's +Y or +X axis. Found by turning a real device.
+static const int ROTATION_Y_POSITIVE = 0;
+static const int ROTATION_X_POSITIVE = 1;
 
 static M5Canvas canvas(&M5.Display);
 static Session sessions[MAX_SESSIONS];
@@ -144,7 +150,13 @@ static volatile bool bleConnected = false;
 static volatile uint16_t bleConnHandle = 0;
 
 // ---- Screen layout ----------------------------------------------------------
-static const int W = 135, H = 240, CX = 67, MARGIN = 8;
+// The screen is 135 x 240 upright and 240 x 135 on its side; these follow the
+// way the device is being held (see watchOrientation).
+static int W = 135, H = 240, CX = 67;
+static bool wide = false;
+static const int MARGIN = 8;
+// Picks a position for the upright or the sideways layout.
+static int place(int upright, int sideways) { return wide ? sideways : upright; }
 
 // ---- Colours ----------------------------------------------------------------
 // Prefixed with C_ because the M5 graphics library already defines RED, GREEN, etc.
@@ -227,6 +239,67 @@ static void followAttention() {
 // ---- Serial protocol --------------------------------------------------------
 static void applyPairCode(const char *code);
 
+// ---- Orientation ------------------------------------------------------------
+static uint8_t rotation = 0;  // 0 upright, 2 upside down, 1 and 3 on its side
+static float accelX = 0, accelY = 0, accelZ = 0;
+
+static void applyRotation(uint8_t r) {
+  rotation = r;
+  wide = r & 1;
+  W = wide ? 240 : 135;
+  H = wide ? 135 : 240;
+  CX = W / 2;
+  M5.Display.setRotation(r);
+  canvas.deleteSprite();
+  canvas.createSprite(W, H);
+  frameWanted = true;
+}
+
+// Follows the way the device is held, and wakes the screen when it is moved.
+// Lying flat tells us nothing about which edge is up, so the last answer stays.
+static void watchOrientation(uint32_t now) {
+  static uint32_t lastRead = 0;
+  static int candidate = -1, agreed = 0;
+  if (now - lastRead < 250) return;
+  lastRead = now;
+  float x, y, z;
+  M5.Imu.update();
+  if (!M5.Imu.getAccel(&x, &y, &z)) return;
+
+  // Being picked up or nudged counts as activity.
+  bool first = accelX == 0 && accelY == 0 && accelZ == 0;
+  float moved = fabsf(x - accelX) + fabsf(y - accelY) + fabsf(z - accelZ);
+  if (moved > 0.18f && !first) {
+    lastActivityAt = now;
+    frameWanted = true;
+  }
+  accelX = x;
+  accelY = y;
+  accelZ = z;
+
+  // Only the pull along the screen's two edges matters, so this also works
+  // with the device leaning back on a desk. It has to be tilted at least a
+  // little (about 17 degrees from flat), and one edge has to clearly win.
+  int want = -1;
+  float ax = fabsf(x), ay = fabsf(y);
+  if (ax * ax + ay * ay > 0.09f) {
+    if (ay > ax * 1.8f) want = y > 0 ? ROTATION_Y_POSITIVE : (ROTATION_Y_POSITIVE + 2) % 4;
+    else if (ax > ay * 1.8f) want = x > 0 ? ROTATION_X_POSITIVE : (ROTATION_X_POSITIVE + 2) % 4;
+  }
+  if (want < 0 || want == rotation) {
+    candidate = -1;
+    return;
+  }
+  // The same answer three times running (about a second) before turning.
+  agreed = want == candidate ? agreed + 1 : 1;
+  candidate = want;
+  if (agreed >= 3) {
+    applyRotation(want);
+    lastActivityAt = now;
+    candidate = -1;
+  }
+}
+
 // Power readings once a second over USB, for troubleshooting. Off until the
 // Mac asks with {"debug":true}, since nothing normally reads what is sent.
 static bool debugPower = false;
@@ -237,9 +310,10 @@ static void reportPower(uint32_t now) {
   auto &pm = M5.Power.M5pm1;
   uint8_t pins = 0xFF;
   pm.getGPIOInputBits(&pins);
-  usbSerial.printf("pwr t=%lu bat=%d vbus=%d out5=%d cfg=%02x pins=%02x src=%02x\n", (unsigned long)(now / 1000),
-                   (int)pm.getBatteryVoltage(), (int)pm.getVBUSVoltage(), (int)pm.get5VoutVoltage(),
-                   pm.readRegister8(0x06), pins, pm.readRegister8(0x04));
+  usbSerial.printf("pwr t=%lu bat=%d vbus=%d out5=%d cfg=%02x pins=%02x src=%02x acc=%.2f,%.2f,%.2f rot=%d\n",
+                   (unsigned long)(now / 1000), (int)pm.getBatteryVoltage(), (int)pm.getVBUSVoltage(),
+                   (int)pm.get5VoutVoltage(), pm.readRegister8(0x06), pins, pm.readRegister8(0x04), accelX, accelY,
+                   accelZ, rotation);
 }
 
 // fromUsb is true for lines that arrived over the cable; only those may pair.
@@ -571,7 +645,9 @@ static void loadDemoData(int scene) {
 
 static void showDemoScene(int scene) {
   demoHint = scene == 6;
-  lastActivityAt = tick;  // the demo keeps the screen awake
+  // The demo keeps the screen awake, except on a set-up device running on its
+  // battery, which would otherwise never rest while its Mac is away.
+  if (!onBattery || !pairCode[0]) lastActivityAt = tick;
   frameWanted = true;
   loadDemoData(scene);
   page = scene == 0 ? 0 : scene >= 4 ? 2 : 1;      // the overview, then Claude (1-3), then Codex (4-5)
@@ -636,19 +712,18 @@ static void drawLogo(const uint8_t *logo, int cx, int cy, Rgb tint) {
 
 // One usage row: a label, the percent left, and a bar that starts full and
 // drains as the allowance is used. A negative value means "not known".
-static void usageRow(const char *label, int used, int y, int height, uint16_t fg) {
+static void usageRow(const char *label, int used, int x, int width, int y, int height, uint16_t fg) {
   int left = used < 0 ? -1 : 100 - (used > 100 ? 100 : used);
   char pct[8] = "--";
   if (left >= 0) snprintf(pct, sizeof(pct), "%d%%", left);
-  drawText(label, MARGIN, y, &fonts::Font2, color(C_TEXT_GREY), middle_left);
-  drawText(pct, W - MARGIN, y, &fonts::Font2, color(C_LIGHT), middle_right);
+  drawText(label, x, y, &fonts::Font2, color(C_TEXT_GREY), middle_left);
+  drawText(pct, x + width, y, &fonts::Font2, color(C_LIGHT), middle_right);
 
-  int barWidth = W - 2 * MARGIN;
-  canvas.fillRoundRect(MARGIN, y + 9, barWidth, height, 3, color(C_TRACK));
+  canvas.fillRoundRect(x, y + 9, width, height, 3, color(C_TRACK));
   if (left > 0) {
-    int filled = barWidth * left / 100;
+    int filled = width * left / 100;
     if (filled < 4) filled = 4;
-    canvas.fillRoundRect(MARGIN, y + 9, filled, height, 3, left <= 10 ? color(C_RED) : fg);
+    canvas.fillRoundRect(x, y + 9, filled, height, 3, left <= 10 ? color(C_RED) : fg);
   }
 }
 
@@ -676,7 +751,7 @@ static void drawBattery() {
 
 // Shown for a moment when power is connected, so it is obvious it is charging.
 static void drawChargeSplash() {
-  int w = 72, h = 38, x = CX - w / 2 - 2, y = 84;
+  int w = 72, h = 38, x = CX - w / 2 - 2, y = place(84, 20);
   uint16_t green = color(C_GREEN);
   canvas.drawRoundRect(x, y, w, h, 5, green);
   canvas.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 4, green);
@@ -685,11 +760,11 @@ static void drawChargeSplash() {
   drawBolt(x + w / 2, y + h / 2, 14, TFT_WHITE);
 
   bool full = batteryLevel >= 99 && !batteryCharging;
-  drawText(full ? "CHARGED" : "CHARGING", CX, 146, &fonts::FreeSansBold9pt7b, green);
+  drawText(full ? "CHARGED" : "CHARGING", CX, place(146, 82), &fonts::FreeSansBold9pt7b, green);
   if (batteryLevel >= 0) {
     char pct[8];
     snprintf(pct, sizeof(pct), "%d%%", batteryLevel);
-    drawText(pct, CX, 170, &fonts::FreeSansBold9pt7b, TFT_WHITE);
+    drawText(pct, CX, place(170, 106), &fonts::FreeSansBold9pt7b, TFT_WHITE);
   }
 }
 
@@ -707,55 +782,59 @@ static void formatCount(int32_t n, char *out, size_t size) {
 
 static void drawSetupHint() {
   drawBattery();
-  drawText("SET ME UP", CX, 64, &fonts::FreeSansBold9pt7b, color(C_AMBER));
-  drawText("Plug into a Mac.", CX, 104, &fonts::Font2, color(C_LIGHT));
-  drawText("Open the", CX, 132, &fonts::Font2, color(C_LIGHT));
-  drawText("AGENTMON drive", CX, 150, &fonts::Font2, TFT_WHITE);
-  drawText("and run Install.", CX, 168, &fonts::Font2, color(C_LIGHT));
+  drawText("SET ME UP", CX, place(64, 34), &fonts::FreeSansBold9pt7b, color(C_AMBER));
+  drawText("Plug into a Mac.", CX, place(104, 62), &fonts::Font2, color(C_LIGHT));
+  drawText("Open the", CX, place(132, 84), &fonts::Font2, color(C_LIGHT));
+  drawText("AGENTMON drive", CX, place(150, 100), &fonts::Font2, TFT_WHITE);
+  drawText("and run Install.", CX, place(168, 116), &fonts::Font2, color(C_LIGHT));
 }
 
 static void drawWaiting(uint32_t now) {
   drawBattery();
-  drawText("AGENT", CX, 100, &fonts::FreeSansBold9pt7b, color({220, 220, 230}));
-  drawText("MONITOR", CX, 118, &fonts::FreeSansBold9pt7b, color({220, 220, 230}));
-  drawText(everConnected ? "lost connection" : "waiting for Mac", CX, 146, &fonts::Font2, color(C_TEXT_GREY));
-  canvas.fillRoundRect(MARGIN + 20, 164, W - 2 * MARGIN - 40, 4, 2,
+  drawText("AGENT", CX, place(100, 48), &fonts::FreeSansBold9pt7b, color({220, 220, 230}));
+  drawText("MONITOR", CX, place(118, 66), &fonts::FreeSansBold9pt7b, color({220, 220, 230}));
+  drawText(everConnected ? "lost connection" : "waiting for Mac", CX, place(146, 92), &fonts::Font2, color(C_TEXT_GREY));
+  canvas.fillRoundRect(CX - 40, place(164, 110), 80, 4, 2,
                        color({120, 120, 140}, 0.25f + 0.5f * pulse(now, 3000)));
 }
 
-// One session: its name, state, and running totals.
+// One session: its name, state, and running totals. Upright it fills the lower
+// part of the screen; sideways it takes the right half, beside the usage bars.
 static void drawDetail(const Session *s, int mine) {
   char line[40];
+  int cx = place(CX, 178);
   snprintf(line, sizeof(line), "%d / %d", detailIndex + 1, mine);
-  drawText(line, CX, 116, &fonts::Font2, color(C_TEXT_GREY));
-  drawText(s->name, CX, 136, &fonts::Font2, TFT_WHITE);
-  drawText(stateWord(s->state), CX, 158, &fonts::FreeSansBold9pt7b, color(stateRgb(s->state)));
+  if (wide) drawText(line, MARGIN, 112, &fonts::Font2, color(C_TEXT_GREY), middle_left);
+  else drawText(line, cx, 116, &fonts::Font2, color(C_TEXT_GREY));
+  drawText(s->name, cx, place(136, 42), &fonts::Font2, TFT_WHITE);
+  drawText(stateWord(s->state), cx, place(158, 61), &fonts::FreeSansBold9pt7b, color(stateRgb(s->state)));
 
-  int y = 181;
+  int y = place(181, 82), step = place(17, 16);
   if (s->workSeconds > 0) {
     formatDuration(s->workSeconds, line, sizeof(line));
-    drawText(line, CX, y, &fonts::Font2, color(C_LIGHT));
-    y += 17;
+    drawText(line, cx, y, &fonts::Font2, color(C_LIGHT));
+    y += step;
   }
   if (s->tokens >= 0) {
     char count[16];
     formatCount(s->tokens, count, sizeof(count));
     snprintf(line, sizeof(line), "%s tokens", count);
-    drawText(line, CX, y, &fonts::Font2, color(C_LIGHT));
-    y += 17;
+    drawText(line, cx, y, &fonts::Font2, color(C_LIGHT));
+    y += step;
   }
   if (s->toolCalls > 0) {
     snprintf(line, sizeof(line), "%d %s  %d %s", s->filesChanged, s->filesChanged == 1 ? "file" : "files",
              s->toolCalls, s->toolCalls == 1 ? "tool" : "tools");
-    drawText(line, CX, y, &fonts::Font2, color(C_LIGHT));
+    drawText(line, cx, y, &fonts::Font2, color(C_LIGHT));
   }
 }
 
 // The agent's most urgent state and how many of its sessions are in it.
 static void drawSummary(char agent, int mine, uint32_t now) {
+  int cx = place(CX, 178);
   if (mine == 0) {
-    drawText("ALL QUIET", CX, 150, &fonts::FreeSansBold9pt7b, color({150, 150, 165}));
-    drawText("no sessions", CX, 172, &fonts::Font2, color({100, 100, 115}));
+    drawText("ALL QUIET", cx, place(150, 68), &fonts::FreeSansBold9pt7b, color({150, 150, 165}));
+    drawText("no sessions", cx, place(172, 90), &fonts::Font2, color({100, 100, 115}));
     return;
   }
 
@@ -782,20 +861,22 @@ static void drawSummary(char agent, int mine, uint32_t now) {
   // A slow, soft glow instead of a flash when something is waiting on you.
   if (state == 'a') {
     uint16_t glow = color(C_AMBER, 0.45f + 0.55f * pulse(now, 4000));
-    canvas.drawRoundRect(5, 108, W - 10, 110, 8, glow);
-    canvas.drawRoundRect(6, 109, W - 12, 108, 7, glow);
+    int x = place(5, 122), y = place(108, 32), w = place(W - 10, 112), h = place(110, 88);
+    canvas.drawRoundRect(x, y, w, h, 8, glow);
+    canvas.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 7, glow);
   }
 
   char number[8];
   snprintf(number, sizeof(number), "%d", matching);
-  drawText(number, CX, 140, &fonts::FreeSansBold24pt7b, state == 'a' ? color(C_AMBER) : TFT_WHITE, middle_center, 1.1f);
-  drawText(stateWord(state), CX, 180, &fonts::FreeSansBold9pt7b, color(stateRgb(state)));
+  drawText(number, cx, place(140, 58), &fonts::FreeSansBold24pt7b, state == 'a' ? color(C_AMBER) : TFT_WHITE, middle_center,
+           wide ? 0.9f : 1.1f);
+  drawText(stateWord(state), cx, place(180, 90), &fonts::FreeSansBold9pt7b, color(stateRgb(state)));
   if (matching == 1 && first) {
-    drawText(first->name, CX, 201, &fonts::Font2, color({170, 170, 185}));
+    drawText(first->name, cx, place(201, 108), &fonts::Font2, color({170, 170, 185}));
   } else {
     char total[24];
     snprintf(total, sizeof(total), "%d sessions", mine);
-    drawText(total, CX, 201, &fonts::Font2, color({170, 170, 185}));
+    drawText(total, cx, place(201, 108), &fonts::Font2, color({170, 170, 185}));
   }
 }
 
@@ -807,18 +888,19 @@ static void drawPageDots() {
     bool agent = i >= 1 && i <= AGENT_COUNT;
     bool waiting = agent && needsAttention(AGENT_IDS[i - 1]);
     uint16_t dot = waiting ? color(C_AMBER) : i == page ? TFT_WHITE : color({70, 70, 80});
-    canvas.fillCircle(x + i * 14, 232, i <= AGENT_COUNT ? 3 : 2, dot);
+    canvas.fillCircle(x + i * 14, H - place(8, 6), i <= AGENT_COUNT ? 3 : 2, dot);
   }
 }
 
 // A slim usage row for the overview: label, a bar that drains, percent left.
-static void overviewUsage(const char *label, int used, int y, uint16_t fg) {
+// It spans from `x` to `right`.
+static void overviewUsage(const char *label, int used, int x, int right, int y, uint16_t fg) {
   int left = used < 0 ? -1 : 100 - (used > 100 ? 100 : used);
   char pct[8] = "--";
   if (left >= 0) snprintf(pct, sizeof(pct), "%d%%", left);
-  drawText(label, MARGIN, y, &fonts::Font0, color(C_TEXT_GREY), middle_left);
-  drawText(pct, W - MARGIN, y, &fonts::Font2, color(C_LIGHT), middle_right);
-  const int barX = 38, barWidth = 54;
+  drawText(label, x, y, &fonts::Font0, color(C_TEXT_GREY), middle_left);
+  drawText(pct, right, y, &fonts::Font2, color(C_LIGHT), middle_right);
+  int barX = x + 30, barWidth = right - barX - 35;
   canvas.fillRoundRect(barX, y - 3, barWidth, 6, 3, color(C_TRACK));
   if (left > 0) {
     int filled = barWidth * left / 100;
@@ -828,8 +910,9 @@ static void overviewUsage(const char *label, int used, int y, uint16_t fg) {
 }
 
 // One agent's block on the overview: its logo, how many sessions are working,
-// waiting on you and done, and its two usage bars.
-static void drawOverviewAgent(int i, int top, uint32_t now) {
+// waiting on you and done, and its two usage bars. The block is `width` wide
+// with its top-left corner at (x, top).
+static void drawOverviewAgent(int i, int x, int top, int width, uint32_t now) {
   static const char STATES[3] = {'w', 'a', 'd'};
   static const char *LABELS[3] = {"WORK", "YOU", "DONE"};
   int counts[3] = {0, 0, 0};
@@ -839,32 +922,47 @@ static void drawOverviewAgent(int i, int top, uint32_t now) {
   }
   // The same slow glow as an agent's own page when one of its sessions is waiting.
   if (counts[1] > 0) {
-    canvas.drawRoundRect(2, top - 4, W - 4, 88, 8, color(C_AMBER, 0.45f + 0.55f * pulse(now, 4000)));
+    canvas.drawRoundRect(x + 2, top - 4, width - 4, 88, 8, color(C_AMBER, 0.45f + 0.55f * pulse(now, 4000)));
   }
 
-  drawLogo(AGENT_LOGOS[i], MARGIN + LOGO_SIZE / 2, top + 20, AGENT_LOGO_COLORS[i]);
+  int inset = width >= 130 ? MARGIN : 6;       // a narrower block keeps a smaller margin
+  int firstCell = x + inset + LOGO_SIZE + 21;  // the three counts share the space right of the logo
+  int cellStep = (x + width - inset - 12 - firstCell) / 2;
+  drawLogo(AGENT_LOGOS[i], x + inset + LOGO_SIZE / 2, top + 20, AGENT_LOGO_COLORS[i]);
   for (int k = 0; k < 3; k++) {
-    int cx = 55 + k * 30;
+    int cx = firstCell + k * cellStep;
     char number[8];
     snprintf(number, sizeof(number), "%d", counts[k]);
     Rgb rgb = counts[k] ? stateRgb(STATES[k]) : Rgb{70, 70, 80};
     drawText(number, cx, top + 14, &fonts::FreeSansBold12pt7b, color(rgb));
     drawText(LABELS[k], cx, top + 32, &fonts::Font0, color(counts[k] ? C_LIGHT : C_IDLE_GREY));
   }
-  overviewUsage("WEEK", usageWeek[i], top + 52, color(AGENT_ACCENTS[i]));
-  overviewUsage("5 HR", usageSession[i], top + 70, color(AGENT_ACCENTS[i], 0.65f));
+  overviewUsage("WEEK", usageWeek[i], x + inset, x + width - inset, top + 52, color(AGENT_ACCENTS[i]));
+  overviewUsage("5 HR", usageSession[i], x + inset, x + width - inset, top + 70, color(AGENT_ACCENTS[i], 0.65f));
 }
 
-// The first page: every agent at a glance.
+// The first page: every agent at a glance. Upright the agents are stacked;
+// sideways they sit side by side.
 static void drawOverview(uint32_t now) {
   drawText("ALL", MARGIN, 19, &fonts::FreeSansBold9pt7b, TFT_WHITE, middle_left);
   drawBattery();
-  for (int i = 0; i < AGENT_COUNT; i++) drawOverviewAgent(i, 42 + i * 94, now);
+  for (int i = 0; i < AGENT_COUNT; i++) {
+    if (wide) drawOverviewAgent(i, i * (W / 2), 40, W / 2, now);
+    else drawOverviewAgent(i, 0, 42 + i * 94, W, now);
+  }
 }
 
 static void statusRow(int y, const char *label, const char *value, uint16_t fg) {
-  drawText(label, MARGIN, y, &fonts::Font2, color(C_TEXT_GREY), middle_left);
-  drawText(value, W - MARGIN, y, &fonts::Font2, fg, middle_right);
+  // Sideways, the ten rows are split into two columns of five.
+  int row = (y - 48) / 18;
+  int x = MARGIN, right = W - MARGIN;
+  if (wide) {
+    x = row < 5 ? MARGIN : W / 2 + 6;
+    right = row < 5 ? W / 2 - 6 : W - MARGIN;
+    y = 42 + (row % 5) * 17;
+  }
+  drawText(label, x, y, &fonts::Font2, color(C_TEXT_GREY), middle_left);
+  drawText(value, right, y, &fonts::Font2, fg, middle_right);
 }
 
 // How an agent is doing: its hooks reach the Mac, and its usage is known.
@@ -894,21 +992,22 @@ static void drawStatusPage(uint32_t now) {
   int y = 48;
   const int step = 18;
   if (batteryLevel >= 0) {
-    snprintf(text, sizeof(text), "%d%%  %d.%02dV", batteryLevel, batteryMv / 1000, batteryMv % 1000 / 10);
-    statusRow(y, "Battery", text, batteryLevel <= 15 ? color(C_RED) : TFT_WHITE);
+    snprintf(text, sizeof(text), wide ? "%d%% %d.%02dV" : "%d%%  %d.%02dV", batteryLevel, batteryMv / 1000,
+             batteryMv % 1000 / 10);
+    statusRow(y, wide ? "Batt" : "Battery", text, batteryLevel <= 15 ? color(C_RED) : TFT_WHITE);
   } else {
     statusRow(y, "Battery", "-", grey);
   }
   statusRow(y += step, "Power", onBattery ? "battery" : batteryCharging ? "charging" : "USB", onBattery ? TFT_WHITE : green);
   statusRow(y += step, "Mac", linked ? "connected" : "no data", linked ? green : amber);
   statusRow(y += step, "USB", usbData ? "data" : onBattery ? "-" : "power only", usbData ? green : grey);
-  statusRow(y += step, "Bluetooth", bleData ? "data" : bleConnected ? "linked" : pairCode[0] ? "waiting" : "off",
+  statusRow(y += step, wide ? "BT" : "Bluetooth", bleData ? "data" : bleConnected ? "linked" : pairCode[0] ? "waiting" : "off",
             bleData || bleConnected ? color(C_BLUE) : grey);
   statusRow(y += step, "Paired", pairCode[0] ? pairCode : "no", pairCode[0] ? TFT_WHITE : amber);
   agentStatus(0, "Claude", y += step, linked);
   agentStatus(1, "Codex", y += step, linked);
   snprintf(text, sizeof(text), "%d-%d", batteryMvLow, batteryMvHigh);
-  statusRow(y += step, "Batt mV", text, grey);
+  statusRow(y += step, wide ? "mV" : "Batt mV", text, grey);
   statusRow(y += step, "Firmware", FIRMWARE_VERSION, grey);
 }
 
@@ -926,8 +1025,10 @@ static void drawPage(uint32_t now) {
 
   drawLogo(AGENT_LOGOS[i], MARGIN + LOGO_SIZE / 2, 19, AGENT_LOGO_COLORS[i]);
   drawBattery();
-  usageRow("WEEK", usageWeek[i], 48, 7, color(accent));
-  if (usageSession[i] >= 0) usageRow("5 HR", usageSession[i], 78, 6, color(accent, 0.65f));
+  // Sideways the bars take the left half and the sessions the right half.
+  int barWidth = place(W - 2 * MARGIN, 100);
+  usageRow("WEEK", usageWeek[i], MARGIN, barWidth, 48, 7, color(accent));
+  if (usageSession[i] >= 0) usageRow("5 HR", usageSession[i], MARGIN, barWidth, 78, 6, color(accent, 0.65f));
 
   const Session *detail = detailIndex >= 0 ? sessionFor(agent, detailIndex) : nullptr;
   if (detail) drawDetail(detail, mine);
@@ -954,14 +1055,16 @@ static bool render(uint32_t now) {
     for (int i = 0; i < sessionCount; i++) active |= sessions[i].state != 'i';
   }
 
-  // On battery the screen sleeps once nothing has changed for a while. A
-  // session that needs you keeps it awake; any change or button press wakes it.
-  if (onBattery && !attention && now - lastActivityAt > SCREEN_SLEEP_MS) {
+  // On battery the screen dims, then sleeps, once nothing has changed for a
+  // while. A session that needs you keeps it awake; a change on screen, a
+  // button press or moving the device wakes it.
+  uint32_t quiet = now - lastActivityAt;
+  if (onBattery && !attention && quiet > SCREEN_SLEEP_MS) {
     M5.Display.setBrightness(0);
     return false;
   }
   // Dimmer when nothing is happening, and dimmer again on battery.
-  if (onBattery) M5.Display.setBrightness(attention ? 200 : active ? 70 : 30);
+  if (onBattery) M5.Display.setBrightness(attention ? 200 : quiet > SCREEN_DIM_MS ? 12 : active ? 70 : 30);
   else M5.Display.setBrightness(attention ? 255 : active ? 150 : 50);
 
   canvas.fillScreen(TFT_BLACK);
@@ -976,15 +1079,25 @@ static bool render(uint32_t now) {
   else if (showing || status) drawPage(now);
   else drawWaiting(now);
   // The status page shows the real device, so it is not labelled as demo data.
-  if (demoActive && !linked && !hint && page <= AGENT_COUNT) drawText("DEMO", 70, 19, &fonts::Font2, color(C_AMBER));
+  if (demoActive && !linked && !hint && page <= AGENT_COUNT) drawText("DEMO", place(70, 120), 19, &fonts::Font2, color(C_AMBER));
   canvas.pushSprite(0, 0);
   return true;
 }
 
-// On battery with no Mac in reach, switch off instead of running flat. The
-// power button turns it back on.
+// A device that has been set up stays on, screen asleep and listening for its
+// Mac, until the battery is nearly empty: switching off would mean pressing the
+// power button and waiting to reconnect. One that was never set up switches
+// off after a while on battery, so it does not run flat in its box. The power
+// button turns it back on.
 static void powerOffIfAbandoned(uint32_t now) {
   static uint32_t aloneSince = 0;
+  if (pairCode[0]) {
+    if (!onBattery || batteryLevel < 0 || batteryLevel > POWER_OFF_LEVEL) return;
+    M5.Display.setBrightness(0);
+    M5.Power.powerOff();
+    M5.Power.deepSleep();
+    return;
+  }
   if (!onBattery || isLinked(now)) {
     aloneSince = 0;
     return;
@@ -1001,7 +1114,8 @@ static void powerOffIfAbandoned(uint32_t now) {
 void setup() {
   auto cfg = M5.config();
   cfg.serial_baudrate = 0;  // data uses the USB serial port below, not the UART
-  cfg.internal_imu = false;  // parts of the board this firmware does not use
+  // Parts of the board this firmware does not use. The motion sensor stays on:
+  // it tells which way up the device is held.
   cfg.internal_mic = false;
   cfg.internal_spk = false;
   cfg.internal_rtc = false;
@@ -1011,10 +1125,9 @@ void setup() {
   // attached here, and while it is on the battery will not charge.
   M5.Power.setExtOutput(false);
   setCpuFrequencyMhz(80);  // plenty for this job, and the lowest speed Bluetooth allows
-  M5.Display.setRotation(0);  // upright: 135 wide, 240 tall
   M5.Display.setBrightness(150);
   canvas.setColorDepth(16);
-  canvas.createSprite(W, H);
+  applyRotation(0);  // upright until the motion sensor says otherwise
 
   prefs.begin("agentmon", false);
   prefs.getString("pair", pairCode, sizeof(pairCode));
@@ -1049,6 +1162,7 @@ void loop() {
   if ((M5.BtnA.wasPressed() || M5.BtnB.wasPressed()) && !isLinked(now)) demoHoldUntil = now + DEMO_HOLD_MS;
   readBattery(now);
   watchUsbPower(now);
+  watchOrientation(now);
   updateDemo(now);
   powerOffIfAbandoned(now);
 

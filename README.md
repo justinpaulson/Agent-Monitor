@@ -30,12 +30,21 @@ paired, it plays the demo after 15 seconds with no Mac.
 
 The battery is small (250 mAh), so the device looks after it:
 
-- On battery the screen dims, and sleeps after 45 seconds with no change. A
-  session changing state or a button press wakes it; a session that needs you
-  keeps it awake.
-- On battery with no Mac in reach for five minutes, it switches itself off.
-  The power button on the side turns it back on.
+- On battery the screen dims after a minute with no change and sleeps after
+  five. A session changing state, a button press or moving the device wakes
+  it; a session that needs you keeps it awake.
+- Once set up, it stays on with the screen asleep, listening for its Mac, and
+  only switches itself off when the battery is nearly empty.
+- Before it has been set up, it switches itself off after five minutes on
+  battery, so it does not run flat in its box. The power button on the side
+  turns it back on.
 - Plugged in, it stays on.
+
+## Turning it
+
+A motion sensor tells the device which way up it is. On its side it switches
+to a wide layout (the overview shows Claude and Codex side by side), and
+upside down it flips the right way up. Lying flat, it keeps its last layout.
 
 ## Hardware
 

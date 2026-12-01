@@ -9,7 +9,7 @@
          gap: 18px; background: #16161a; color: #c8c8d2; font: 14px/1.4 -apple-system, system-ui, sans-serif; }
   /* Rough likeness of the M5StickS3: upright body, screen on top, button A below it, button B on the side. */
   .device { position: relative; padding: 14px 12px 12px; border-radius: 16px; background: #2a2a31; box-shadow: 0 8px 30px #0008; }
-  canvas { display: block; width: 135px; height: 240px; border-radius: 6px; background: #000; }
+  canvas { display: block; margin: 0 auto; width: 135px; height: 240px; border-radius: 6px; background: #000; }
   .btn-a { display: block; width: 100%; margin-top: 12px; padding: 9px 0; border-radius: 9px; font-weight: 600; }
   .btn-b { position: absolute; right: -15px; top: 70px; width: 15px; height: 54px; padding: 0; border-radius: 0 6px 6px 0;
            font-size: 10px; font-weight: 600; }
@@ -35,6 +35,7 @@
   <button data-demo="done">Done</button>
   <button data-demo="end">End session</button>
   <button data-demo="usage">Random usage</button>
+  <button id="turn">Turn sideways</button>
 </div>
 <div id="status"></div>
 <script>
@@ -43,7 +44,22 @@
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 ctx.scale(2, 2);
-const W = 135, H = 240, CX = 67, MARGIN = 8;
+// 135 x 240 upright, 240 x 135 on its side (the real device reads its motion sensor).
+let W = 135, H = 240, CX = 67, wide = false;
+const MARGIN = 8;
+// Picks a position for the upright or the sideways layout.
+const place = (upright, sideways) => (wide ? sideways : upright);
+function setWide(on) {
+  wide = on;
+  W = wide ? 240 : 135;
+  H = wide ? 135 : 240;
+  CX = Math.floor(W / 2);
+  canvas.width = W * 2;
+  canvas.height = H * 2;
+  canvas.style.width = `${W}px`;
+  canvas.style.height = `${H}px`;
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+}
 const AGENTS = ['c', 'x'];
 const PAGE_COUNT = AGENTS.length + 2; // the overview, one page per agent, then the status page
 // Which agent's page is showing, or undefined on the overview and the status page.
@@ -137,13 +153,12 @@ function formatCount(n) {
 
 // One usage row: a label, the percent left, and a bar that starts full and
 // drains as the allowance is used. A negative value means "not known".
-function usageRow(label, used, y, height, color) {
+function usageRow(label, used, x, width, y, height, color) {
   const left = used < 0 ? -1 : 100 - Math.min(used, 100);
-  text(label, MARGIN, y, SMALL, rgb(GREY), 'left');
-  text(left < 0 ? '--' : `${left}%`, W - MARGIN, y, SMALL, rgb(LIGHT), 'right');
-  const barWidth = W - 2 * MARGIN;
-  roundRect(MARGIN, y + 9, barWidth, height, 3, rgb(TRACK));
-  if (left > 0) roundRect(MARGIN, y + 9, Math.max(4, barWidth * left / 100), height, 3, left <= 10 ? rgb(RED) : color);
+  text(label, x, y, SMALL, rgb(GREY), 'left');
+  text(left < 0 ? '--' : `${left}%`, x + width, y, SMALL, rgb(LIGHT), 'right');
+  roundRect(x, y + 9, width, height, 3, rgb(TRACK));
+  if (left > 0) roundRect(x, y + 9, Math.max(4, width * left / 100), height, 3, left <= 10 ? rgb(RED) : color);
 }
 
 // A lightning bolt centred on (cx, cy); `size` is half its height.
@@ -179,48 +194,57 @@ function drawPageDots() {
   for (let i = 0; i < PAGE_COUNT; i++) {
     const waiting = AGENTS[i - 1] && needsAttention(AGENTS[i - 1]);
     ctx.beginPath();
-    ctx.arc(x + i * 14, 232, i <= AGENTS.length ? 3 : 2, 0, 2 * Math.PI);
+    ctx.arc(x + i * 14, H - place(8, 6), i <= AGENTS.length ? 3 : 2, 0, 2 * Math.PI);
     ctx.fillStyle = waiting ? rgb(STATE_RGB.a) : i === page ? '#fff' : rgb([70, 70, 80]);
     ctx.fill();
   }
 }
 
 // A slim usage row for the overview: label, a bar that drains, percent left.
-function overviewUsage(label, used, y, color) {
+// It spans from `x` to `right`.
+function overviewUsage(label, used, x, right, y, color) {
   const left = used < 0 ? -1 : 100 - Math.min(used, 100);
-  text(label, MARGIN, y, TINY, rgb(GREY), 'left');
-  text(left < 0 ? '--' : `${left}%`, W - MARGIN, y, SMALL, rgb(LIGHT), 'right');
-  const barX = 38, barWidth = 54;
+  text(label, x, y, TINY, rgb(GREY), 'left');
+  text(left < 0 ? '--' : `${left}%`, right, y, SMALL, rgb(LIGHT), 'right');
+  const barX = x + 30, barWidth = right - barX - 35;
   roundRect(barX, y - 3, barWidth, 6, 3, rgb(TRACK));
   if (left > 0) roundRect(barX, y - 3, Math.max(4, barWidth * left / 100), 6, 3, left <= 10 ? rgb(RED) : color);
 }
 
 // One agent's block on the overview: its logo, how many sessions are working,
-// waiting on you and done, and its two usage bars.
-function drawOverviewAgent(agent, top, now) {
+// waiting on you and done, and its two usage bars. The block is `width` wide
+// with its top-left corner at (x, top).
+function drawOverviewAgent(agent, x, top, width, now) {
   const counts = ['w', 'a', 'd'].map((state) => forAgent(agent).filter((s) => s[1] === state).length);
   if (counts[1] > 0) {
     ctx.strokeStyle = rgb(STATE_RGB.a, 0.45 + 0.55 * pulse(now, 4000));
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(2.5, top - 3.5, W - 5, 87, 8);
+    ctx.roundRect(x + 2.5, top - 3.5, width - 5, 87, 8);
     ctx.stroke();
   }
-  drawLogo(ctx, agent, MARGIN + LOGO_SIZE / 2, top + 20, rgb(LOGO_COLOR[agent]));
+  const inset = width >= 130 ? MARGIN : 6;
+  const firstCell = x + inset + LOGO_SIZE + 21;
+  const cellStep = Math.floor((x + width - inset - 12 - firstCell) / 2);
+  drawLogo(ctx, agent, x + inset + LOGO_SIZE / 2, top + 20, rgb(LOGO_COLOR[agent]));
   ['w', 'a', 'd'].forEach((state, k) => {
-    const cx = 55 + k * 30;
+    const cx = firstCell + k * cellStep;
     text(String(counts[k]), cx, top + 14, COUNT, rgb(counts[k] ? STATE_RGB[state] : [70, 70, 80]));
     text(['WORK', 'YOU', 'DONE'][k], cx, top + 32, TINY, rgb(counts[k] ? LIGHT : STATE_RGB.i));
   });
-  overviewUsage('WEEK', usage[agent][0], top + 52, rgb(ACCENT[agent]));
-  overviewUsage('5 HR', usage[agent][1], top + 70, rgb(ACCENT[agent], 0.65));
+  overviewUsage('WEEK', usage[agent][0], x + inset, x + width - inset, top + 52, rgb(ACCENT[agent]));
+  overviewUsage('5 HR', usage[agent][1], x + inset, x + width - inset, top + 70, rgb(ACCENT[agent], 0.65));
 }
 
-// The first page: every agent at a glance.
+// The first page: every agent at a glance. Upright the agents are stacked;
+// sideways they sit side by side.
 function drawOverview(now) {
   text('ALL', MARGIN, 19, BOLD, '#fff', 'left');
   drawBattery();
-  AGENTS.forEach((agent, i) => drawOverviewAgent(agent, 42 + i * 94, now));
+  AGENTS.forEach((agent, i) => {
+    if (wide) drawOverviewAgent(agent, i * (W / 2), 40, W / 2, now);
+    else drawOverviewAgent(agent, 0, 42 + i * 94, W, now);
+  });
 }
 
 // The last page: the state of the device and its links. The simulator has no
@@ -228,8 +252,16 @@ function drawOverview(now) {
 function drawStatusPage() {
   const green = rgb(STATE_RGB.d), amber = rgb(STATE_RGB.a), grey = rgb(GREY), blue = rgb(STATE_RGB.w);
   const row = (y, label, value, color) => {
-    text(label, MARGIN, y, SMALL, grey, 'left');
-    text(value, W - MARGIN, y, SMALL, color, 'right');
+    // Sideways, the rows are split into two columns of five.
+    const index = Math.round((y - 48) / 20);
+    let x = MARGIN, right = W - MARGIN;
+    if (wide) {
+      x = index < 5 ? MARGIN : W / 2 + 6;
+      right = index < 5 ? W / 2 - 6 : W - MARGIN;
+      y = 42 + (index % 5) * 17;
+    }
+    text(label, x, y, SMALL, grey, 'left');
+    text(value, right, y, SMALL, color, 'right');
   };
   const agentRow = (i, label, y) => {
     const known = usage[AGENTS[i]].some((v) => v >= 0);
@@ -266,24 +298,27 @@ function drawPage(now) {
 
   drawLogo(ctx, agent, MARGIN + LOGO_SIZE / 2, 19, rgb(LOGO_COLOR[agent]));
   drawBattery();
-  usageRow('WEEK', week, 48, 7, rgb(accent));
-  if (session >= 0) usageRow('5 HR', session, 78, 6, rgb(accent, 0.65));
+  // Sideways the bars take the left half and the sessions the right half.
+  const barWidth = place(W - 2 * MARGIN, 100), cx = place(CX, 178);
+  usageRow('WEEK', week, MARGIN, barWidth, 48, 7, rgb(accent));
+  if (session >= 0) usageRow('5 HR', session, MARGIN, barWidth, 78, 6, rgb(accent, 0.65));
 
   if (detailIndex >= 0 && mine[detailIndex]) {
     const s = mine[detailIndex];
     const [, , , seconds, tokens, files, tools] = s;
-    text(`${detailIndex + 1} / ${mine.length}`, CX, 116, SMALL, rgb(GREY));
-    text(s[2], CX, 136, SMALL, '#fff');
-    text(stateWord(s[1]), CX, 158, BOLD, rgb(STATE_RGB[s[1]] || STATE_RGB.i));
+    if (wide) text(`${detailIndex + 1} / ${mine.length}`, MARGIN, 112, SMALL, rgb(GREY), 'left');
+    else text(`${detailIndex + 1} / ${mine.length}`, cx, 116, SMALL, rgb(GREY));
+    text(s[2], cx, place(136, 42), SMALL, '#fff');
+    text(stateWord(s[1]), cx, place(158, 61), BOLD, rgb(STATE_RGB[s[1]] || STATE_RGB.i));
     // Session totals: time spent working, tokens, files changed and tool calls.
     const stats = [];
     if (seconds > 0) stats.push(formatDuration(seconds));
     if (tokens >= 0) stats.push(`${formatCount(tokens)} tokens`);
     if (tools > 0) stats.push(`${files} ${files === 1 ? 'file' : 'files'}  ${tools} ${tools === 1 ? 'tool' : 'tools'}`);
-    stats.forEach((line, i) => text(line, CX, 181 + i * 17, SMALL, rgb(LIGHT)));
+    stats.forEach((line, i) => text(line, cx, place(181, 82) + i * place(17, 16), SMALL, rgb(LIGHT)));
   } else if (mine.length === 0) {
-    text('ALL QUIET', CX, 150, BOLD, rgb([150, 150, 165]));
-    text('no sessions', CX, 172, SMALL, rgb([100, 100, 115]));
+    text('ALL QUIET', cx, place(150, 68), BOLD, rgb([150, 150, 165]));
+    text('no sessions', cx, place(172, 90), SMALL, rgb([100, 100, 115]));
   } else {
     const state = ['a', 'w', 'd', 'i'].find((st) => mine.some((s) => s[1] === st));
     const matching = mine.filter((s) => s[1] === state);
@@ -292,12 +327,12 @@ function drawPage(now) {
       ctx.strokeStyle = rgb(STATE_RGB.a, 0.45 + 0.55 * pulse(now, 4000));
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(5, 108, W - 10, 110, 8);
+      ctx.roundRect(place(5, 122), place(108, 32), place(W - 10, 112), place(110, 88), 8);
       ctx.stroke();
     }
-    text(String(matching.length), CX, 140, 'bold 46px Helvetica, Arial, sans-serif', state === 'a' ? rgb(STATE_RGB.a) : '#fff');
-    text(stateWord(state), CX, 180, BOLD, rgb(STATE_RGB[state]));
-    text(matching.length === 1 ? matching[0][2] : `${mine.length} sessions`, CX, 201, SMALL, rgb([170, 170, 185]));
+    text(String(matching.length), cx, place(140, 58), `bold ${place(46, 38)}px Helvetica, Arial, sans-serif`, state === 'a' ? rgb(STATE_RGB.a) : '#fff');
+    text(stateWord(state), cx, place(180, 90), BOLD, rgb(STATE_RGB[state]));
+    text(matching.length === 1 ? matching[0][2] : `${mine.length} sessions`, cx, place(201, 108), SMALL, rgb([170, 170, 185]));
   }
 
   drawPageDots();
@@ -342,20 +377,20 @@ function render() {
   if (demoActive && !linked && demoScene === 6 && now >= demoHoldUntil) {
     // An unpaired device adds a "how to set me up" screen to the demo.
     drawBattery();
-    text('SET ME UP', CX, 64, BOLD, rgb(STATE_RGB.a));
-    text('Plug into a Mac.', CX, 104, SMALL, rgb(LIGHT));
-    text('Open the', CX, 132, SMALL, rgb(LIGHT));
-    text('AGENTMON drive', CX, 150, SMALL, '#fff');
-    text('and run Install.', CX, 168, SMALL, rgb(LIGHT));
+    text('SET ME UP', CX, place(64, 34), BOLD, rgb(STATE_RGB.a));
+    text('Plug into a Mac.', CX, place(104, 62), SMALL, rgb(LIGHT));
+    text('Open the', CX, place(132, 84), SMALL, rgb(LIGHT));
+    text('AGENTMON drive', CX, place(150, 100), SMALL, '#fff');
+    text('and run Install.', CX, place(168, 116), SMALL, rgb(LIGHT));
   } else if (demoActive && !linked) {
     drawPage(now);
-    text('DEMO', 70, 19, SMALL, rgb(STATE_RGB.a));
+    text('DEMO', place(70, 120), 19, SMALL, rgb(STATE_RGB.a));
   } else if (!linked) {
     drawBattery();
-    text('AGENT', CX, 100, BOLD, rgb([220, 220, 230]));
-    text('MONITOR', CX, 118, BOLD, rgb([220, 220, 230]));
-    text(everConnected ? 'lost connection' : 'waiting for Mac', CX, 146, SMALL, rgb(GREY));
-    roundRect(MARGIN + 20, 164, W - 2 * MARGIN - 40, 4, 2, rgb([120, 120, 140], 0.25 + 0.5 * pulse(now, 3000)));
+    text('AGENT', CX, place(100, 48), BOLD, rgb([220, 220, 230]));
+    text('MONITOR', CX, place(118, 66), BOLD, rgb([220, 220, 230]));
+    text(everConnected ? 'lost connection' : 'waiting for Mac', CX, place(146, 92), SMALL, rgb(GREY));
+    roundRect(CX - 40, place(164, 110), 80, 4, 2, rgb([120, 120, 140], 0.25 + 0.5 * pulse(now, 3000)));
   } else {
     drawPage(now);
   }
@@ -391,6 +426,7 @@ function followAttention() {
 const press = (action) => () => { demoHoldUntil = performance.now() + 30000; action(); };
 document.getElementById('btnA').addEventListener('click', press(nextSession));
 document.getElementById('btnB').addEventListener('click', press(switchPage));
+document.getElementById('turn').addEventListener('click', () => setWide(!wide));
 window.addEventListener('keydown', (e) => {
   if (e.key === 'a' || e.key === 'A') nextSession();
   if (e.key === 'b' || e.key === 'B' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') switchPage();
