@@ -133,7 +133,9 @@ bring the drive back, hold the front button while plugging in, or run
 Flash the device, run `node bin/unpair.mjs` so it forgets your Mac, then print
 [docs/setup-card.html](docs/setup-card.html): a
 two-sided 6 × 4 inch card with setup steps, a guide to the screen and a QR
-code to this repo.
+code to the guide at https://agentmon.justinpaulson.com (built from
+[docs/index.html](docs/index.html)). Print-ready files are in
+[docs/print](docs/print).
 
 ## Settings
 

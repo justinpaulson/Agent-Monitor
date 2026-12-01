@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="A pocket-sized display for your Claude Code and Codex sessions.">
+<!-- Generated from explainer.html: cat the three head lines above in front of it. -->
+<title>Agent Monitor</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  /* Layout: the device stands at the left of the opener like an object on a desk;
+     everything after it is one quiet reading column with a narrow label rail. */
+  :root {
+    --bg: #f3f4f7;
+    --surface: #ffffff;
+    --fg: #15161c;
+    --muted: #5d606e;
+    --line: #dcdee6;
+    --accent: #b4532f;
+    --working: #2f7be6;
+    --needs: #b97800;
+    --done: #1f9d4f;
+    --shell: #2a2a31;
+    --display: "Space Grotesk", "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+    --body: Inter, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101116; --surface: #191a21; --fg: #eef0f5; --muted: #9a9dad; --line: #2b2d38;
+      --accent: #e08a68; --working: #5aa2ff; --needs: #ffb000; --done: #3cd26e; --shell: #33343d;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101116; --surface: #191a21; --fg: #eef0f5; --muted: #9a9dad; --line: #2b2d38;
+    --accent: #e08a68; --working: #5aa2ff; --needs: #ffb000; --done: #3cd26e; --shell: #33343d;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { background: var(--bg); color: var(--fg); font: 16px/1.6 var(--body); }
+  .wrap { max-width: 880px; margin: 0 auto; padding-block: 40px 64px;
+          padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
+  a { color: var(--accent); text-underline-offset: 3px; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  h1, h2 { font-family: var(--display); text-wrap: balance; margin: 0; }
+  p { margin: 0; }
+
+  /* Opener */
+  .hero { display: flex; flex-wrap: wrap; align-items: center; gap: 36px 48px; }
+  .device { flex: none; width: 168px; margin: 0 auto; }
+  .device svg { display: block; width: 100%; height: auto; }
+  /* Tipped onto its side, and shrunk so it stays inside its column. */
+  .device.tipped svg { transform: rotate(-90deg) scale(0.62); }
+  .hero-text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font-size: clamp(2.4rem, 7vw, 3.6rem); line-height: 1; letter-spacing: -0.03em; }
+  .lede { font-size: 1.15rem; line-height: 1.5; max-width: 34em; }
+  .now { font: 0.8rem/1.4 var(--mono); color: var(--muted); min-height: 2.8em; }
+  .now b { color: var(--fg); font-weight: 600; }
+  .links { display: flex; flex-wrap: wrap; gap: 10px; }
+  .btn { display: inline-block; padding: 9px 16px; border-radius: 8px; font-weight: 600; font-size: 0.95rem; text-decoration: none;
+         border: 1px solid var(--line); color: var(--fg); background: var(--surface); }
+  .btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+
+  /* Sections: label rail + content */
+  section { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px 32px; padding-top: 36px; margin-top: 44px; border-top: 1px solid var(--line); }
+  h2 { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); padding-top: 4px; }
+  .body { display: flex; flex-direction: column; gap: 14px; max-width: 62ch; }
+  @media (max-width: 640px) { section { grid-template-columns: minmax(0, 1fr); } }
+
+  .legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .legend li { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: baseline; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; transform: translateY(1px); }
+  .key { font: 600 0.85rem var(--mono); }
+  .steps { margin: 0; padding-left: 1.3em; display: grid; gap: 10px; }
+  .steps li { padding-left: 4px; }
+  .note { color: var(--muted); font-size: 0.93rem; }
+  code { font: 0.86em var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+  pre { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font: 0.82rem/1.5 var(--mono); }
+  dl { margin: 0; display: grid; gap: 12px; }
+  dt { font-weight: 600; }
+  dd { margin: 0; color: var(--muted); }
+  video { width: 100%; border-radius: 10px; background: #000; display: block; }
+  footer { margin-top: 56px; color: var(--muted); font-size: 0.85rem; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .glow { animation: glow 2.4s ease-in-out infinite; }
+    .device svg { transition: transform 0.7s cubic-bezier(0.3, 1.35, 0.5, 1); }
+  }
+  @keyframes glow { 50% { opacity: 0.45; } }
+</style>
+
+<div class="wrap">
+  <header class="hero">
+    <div class="device">
+      <!-- The screen, drawn to the firmware's layout: 135 x 240 pixels. -->
+      <svg viewBox="0 0 159 300" role="img" aria-label="The Agent Monitor screen, cycling through what it shows">
+        <rect width="159" height="300" rx="18" fill="var(--shell)"/>
+        <rect x="12" y="14" width="135" height="240" rx="6" fill="#000"/>
+        <g transform="translate(12 14)" font-family="Helvetica, Arial, sans-serif">
+          <!-- On its side the screen is 240 x 135; drawn turned a quarter so it reads upright once the device is tipped. -->
+          <g id="wideView" hidden transform="translate(135 0) rotate(90)">
+            <text x="8" y="24" font-size="14" font-weight="700" fill="#fff">ALL</text>
+            <rect x="210.5" y="13.5" width="19" height="10" fill="none" stroke="#bebecd"/><rect x="212" y="15" width="12" height="7" fill="#bebecd"/>
+            <path transform="translate(6 47) scale(1.0833)" fill="#d97757" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/><text x="53" y="61" font-size="20" font-weight="700" fill="#4696ff" text-anchor="middle">2</text><text x="53" y="75" font-size="7.5" fill="#bebecd" text-anchor="middle">WORK</text><text x="77" y="61" font-size="20" font-weight="700" fill="#464650" text-anchor="middle">0</text><text x="77" y="75" font-size="7.5" fill="#6e6e7a" text-anchor="middle">YOU</text><text x="101" y="61" font-size="20" font-weight="700" fill="#3cd26e" text-anchor="middle">1</text><text x="101" y="75" font-size="7.5" fill="#bebecd" text-anchor="middle">DONE</text><text x="6" y="95" font-size="8" fill="#828291">WEEK</text><rect x="36" y="89" width="43" height="6" rx="3" fill="#26262c"/><rect x="36" y="89" width="27" height="6" rx="3" fill="#d97757" opacity="1"/><text x="114" y="96" font-size="11" fill="#bebecd" text-anchor="end">62%</text><text x="6" y="113" font-size="8" fill="#828291">5 HR</text><rect x="36" y="107" width="43" height="6" rx="3" fill="#26262c"/><rect x="36" y="107" width="19" height="6" rx="3" fill="#d97757" opacity="0.65"/><text x="114" y="114" font-size="11" fill="#bebecd" text-anchor="end">45%</text>
+            <path transform="translate(126 47) scale(1.0833)" fill="#fff" d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/><text x="173" y="61" font-size="20" font-weight="700" fill="#4696ff" text-anchor="middle">1</text><text x="173" y="75" font-size="7.5" fill="#bebecd" text-anchor="middle">WORK</text><text x="197" y="61" font-size="20" font-weight="700" fill="#464650" text-anchor="middle">0</text><text x="197" y="75" font-size="7.5" fill="#6e6e7a" text-anchor="middle">YOU</text><text x="221" y="61" font-size="20" font-weight="700" fill="#3cd26e" text-anchor="middle">1</text><text x="221" y="75" font-size="7.5" fill="#bebecd" text-anchor="middle">DONE</text><text x="126" y="95" font-size="8" fill="#828291">WEEK</text><rect x="156" y="89" width="43" height="6" rx="3" fill="#26262c"/><rect x="156" y="89" width="34" height="6" rx="3" fill="#19c3a0" opacity="1"/><text x="234" y="96" font-size="11" fill="#bebecd" text-anchor="end">78%</text><text x="126" y="113" font-size="8" fill="#828291">5 HR</text><rect x="156" y="107" width="43" height="6" rx="3" fill="#26262c"/><text x="234" y="114" font-size="11" fill="#bebecd" text-anchor="end">--</text>
+            <circle cx="99" cy="129" r="3" fill="#fff"/><circle cx="113" cy="129" r="3" fill="#464650"/><circle cx="127" cy="129" r="3" fill="#464650"/><circle cx="141" cy="129" r="2" fill="#464650"/>
+          </g>
+          <g id="uprightView">
+          <rect x="105.5" y="13.5" width="19" height="10" fill="none" stroke="#bebecd"/><rect x="107" y="15" width="12" height="7" fill="#bebecd"/>
+          <g id="allView">
+            <text x="8" y="24" font-size="14" font-weight="700" fill="#fff">ALL</text>
+            <path transform="translate(8 49) scale(1.0833)" fill="#d97757" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/>
+            <text x="55" y="63" font-size="20" font-weight="700" fill="#4696ff" text-anchor="middle">2</text><text x="55" y="77" font-size="7.5" fill="#bebecd" text-anchor="middle">WORK</text><text x="85" y="63" font-size="20" font-weight="700" fill="#464650" text-anchor="middle">0</text><text x="85" y="77" font-size="7.5" fill="#6e6e7a" text-anchor="middle">YOU</text><text x="115" y="63" font-size="20" font-weight="700" fill="#3cd26e" text-anchor="middle">1</text><text x="115" y="77" font-size="7.5" fill="#bebecd" text-anchor="middle">DONE</text>
+            <text x="8" y="97" font-size="8" fill="#828291">WEEK</text><rect x="38" y="91" width="54" height="6" rx="3" fill="#26262c"/><rect x="38" y="91" width="33" height="6" rx="3" fill="#d97757" opacity="1"/><text x="127" y="98" font-size="11" fill="#bebecd" text-anchor="end">62%</text>
+            <text x="8" y="115" font-size="8" fill="#828291">5 HR</text><rect x="38" y="109" width="54" height="6" rx="3" fill="#26262c"/><rect x="38" y="109" width="24" height="6" rx="3" fill="#d97757" opacity="0.65"/><text x="127" y="116" font-size="11" fill="#bebecd" text-anchor="end">45%</text>
+            <path transform="translate(8 143) scale(1.0833)" fill="#fff" d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/>
+            <text x="55" y="157" font-size="20" font-weight="700" fill="#4696ff" text-anchor="middle">1</text><text x="55" y="171" font-size="7.5" fill="#bebecd" text-anchor="middle">WORK</text><text x="85" y="157" font-size="20" font-weight="700" fill="#464650" text-anchor="middle">0</text><text x="85" y="171" font-size="7.5" fill="#6e6e7a" text-anchor="middle">YOU</text><text x="115" y="157" font-size="20" font-weight="700" fill="#3cd26e" text-anchor="middle">1</text><text x="115" y="171" font-size="7.5" fill="#bebecd" text-anchor="middle">DONE</text>
+            <text x="8" y="191" font-size="8" fill="#828291">WEEK</text><rect x="38" y="185" width="54" height="6" rx="3" fill="#26262c"/><rect x="38" y="185" width="42" height="6" rx="3" fill="#19c3a0" opacity="1"/><text x="127" y="192" font-size="11" fill="#bebecd" text-anchor="end">78%</text>
+            <text x="8" y="209" font-size="8" fill="#828291">5 HR</text><rect x="38" y="203" width="54" height="6" rx="3" fill="#26262c"/><text x="127" y="210" font-size="11" fill="#bebecd" text-anchor="end">--</text>
+          </g>
+          <g id="agentView" hidden>
+            <path id="logo" transform="translate(8 6) scale(1.0833)" fill="#d97757" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/>
+            <text x="8" y="52" font-size="11" fill="#828291">WEEK</text><text id="weekPct" x="127" y="52" font-size="11" fill="#bebecd" text-anchor="end">62%</text>
+            <rect x="8" y="57" width="119" height="7" rx="3" fill="#26262c"/><rect id="weekBar" x="8" y="57" width="74" height="7" rx="3" fill="#d97757"/>
+            <text x="8" y="82" font-size="11" fill="#828291">5 HR</text><text id="sessPct" x="127" y="82" font-size="11" fill="#bebecd" text-anchor="end">45%</text>
+            <rect x="8" y="87" width="119" height="6" rx="3" fill="#26262c"/><rect id="sessBar" x="8" y="87" width="54" height="6" rx="3" fill="#8d4d38"/>
+            <rect id="box" x="5" y="108" width="125" height="110" rx="8" fill="none" stroke="#4696ff" stroke-width="2"/>
+            <text id="count" x="67" y="156" font-size="46" font-weight="700" fill="#4696ff" text-anchor="middle">2</text>
+            <text id="state" x="67" y="185" font-size="13" font-weight="700" fill="#4696ff" text-anchor="middle">WORKING</text>
+            <text id="name" x="67" y="205" font-size="12" fill="#aaaab9" text-anchor="middle">web-app</text>
+          </g>
+          <circle id="d0" cx="46" cy="232" r="3" fill="#fff"/><circle id="d1" cx="60" cy="232" r="3" fill="#464650"/><circle id="d2" cx="74" cy="232" r="3" fill="#464650"/><circle cx="88" cy="232" r="2" fill="#464650"/>
+          </g>
+        </g>
+        <rect x="12" y="264" width="135" height="24" rx="8" fill="#3a3a44"/>
+      </svg>
+    </div>
+    <div class="hero-text">
+      <h1>Agent Monitor</h1>
+      <p class="lede">A pocket-sized desk display for your AI coding agents. It shows what Claude Code and Codex are doing, how much of your plan is left, and glows amber when one of them is waiting on you.</p>
+      <p class="now" id="now" aria-live="off"><b>On the screen:</b> the overview: three sessions working or done across Claude Code and Codex.</p>
+      <div class="links">
+        <a class="btn primary" href="https://github.com/justinpaulson/Agent-Monitor">Code on GitHub</a>
+        <a class="btn" href="#setup">Set it up</a>
+      </div>
+    </div>
+  </header>
+
+  <section>
+    <h2>See it run</h2>
+    <div class="body"><video id="video" src="demo.mp4" controls muted playsinline preload="metadata"></video></div>
+  </section>
+
+  <section>
+    <h2>Reading the screen</h2>
+    <div class="body">
+      <ul class="legend">
+        <li><span class="key">▬</span><span><b>Bars</b> show how much of your weekly and 5-hour allowance is left. They start full and drain.</span></li>
+        <li><span><i class="dot" style="background:var(--working)"></i></span><span><b>Blue</b>: sessions are working.</span></li>
+        <li><span><i class="dot" style="background:var(--needs)"></i></span><span><b>Amber, glowing</b>: a session needs you.</span></li>
+        <li><span><i class="dot" style="background:var(--done)"></i></span><span><b>Green</b>: finished.</span></li>
+        <li><span class="key">B</span><span><b>Side button</b>: an overview of both agents, then Claude, then Codex, then a status page.</span></li>
+        <li><span class="key">A</span><span><b>Front button</b>: step through sessions one at a time for time worked, tokens used, files changed and tool calls.</span></li>
+      </ul>
+      <p class="note">Straight out of the box it plays a demo, marked DEMO, until it has been set up.</p>
+    </div>
+  </section>
+
+  <section id="setup">
+    <h2>Set it up</h2>
+    <div class="body">
+      <ol class="steps">
+        <li>Plug it into your Mac with a USB-C data cable. A drive called <b>AGENTMON</b> appears.</li>
+        <li>Open the drive and double-click <b>Install Agent Monitor</b>.</li>
+        <li>Allow Bluetooth when macOS asks. After that it works with or without the cable.</li>
+        <li>If you use Codex, run <code>/hooks</code> in it once and approve the Agent Monitor entries.</li>
+      </ol>
+      <p class="note">It needs a Mac with Node.js. Bluetooth also needs Apple's command line tools (<code>xcode-select --install</code>); without them it still works over USB.</p>
+      <p>Prefer the terminal? This runs the same installer:</p>
+      <pre>curl -fsSL https://raw.githubusercontent.com/justinpaulson/Agent-Monitor/main/install.sh | sh</pre>
+    </div>
+  </section>
+
+  <section>
+    <h2>Good to know</h2>
+    <div class="body">
+      <dl>
+        <div><dt>It is tied to your Mac</dt><dd>Plugging it in pairs it. It then only accepts data from that Mac, so it never shows someone else's sessions.</dd></div>
+        <div><dt>The battery is small</dt><dd>On battery the screen dims after a minute with no change and sleeps after five. A button press, or picking it up, wakes it. Once set up it stays on, listening for your Mac, until the battery is nearly empty. Plugged in, it stays on with the screen lit.</dd></div>
+        <div><dt>Turn it sideways</dt><dd>On its side the screen switches to a wide layout, with Claude and Codex side by side. Upside down, it flips the right way up.</dd></div>
+        <div><dt>Claude usage can lag</dt><dd>It borrows the login Claude Code already has. If Claude Code has not run for a while, the bars keep the last reading and catch up the next time it runs.</dd></div>
+        <div><dt>Starting over</dt><dd>Hold the front button while plugging it in. It forgets the Mac it was paired with and the AGENTMON drive comes back.</dd></div>
+        <div><dt>Dark screen?</dt><dd>Press the side button or pick it up. If that does nothing, it has switched off: press the power button.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section>
+    <h2>Make it yours</h2>
+    <div class="body">
+      <p>It is an <a href="https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit">M5StickS3</a>: an ESP32-S3 with a 135 × 240 screen, two buttons, Bluetooth and a battery in one case. Everything on it is open, and you can reflash it with whatever you like.</p>
+      <ul class="legend">
+        <li><span class="key">→</span><span><a href="https://github.com/justinpaulson/Agent-Monitor">The repository</a>, with the full README</span></li>
+        <li><span class="key">→</span><span><a href="https://github.com/justinpaulson/Agent-Monitor/tree/main/firmware">Firmware</a>: what draws the screen (PlatformIO, C++)</span></li>
+        <li><span class="key">→</span><span><a href="https://github.com/justinpaulson/Agent-Monitor/tree/main/daemon">Mac daemon</a>: tracks sessions and usage (Node.js, no dependencies)</span></li>
+        <li><span class="key">→</span><span><a href="https://github.com/justinpaulson/Agent-Monitor/issues">Issues</a>: report a problem or suggest something</span></li>
+      </ul>
+      <p class="note">To remove it from a Mac, run <code>node ~/.agent-monitor/app/bin/install.mjs --uninstall</code>.</p>
+    </div>
+  </section>
+
+  <footer>Built with Claude Code. Not an Anthropic or OpenAI product.</footer>
+</div>
+
+<script>
+  // The drawing cycles through the scenes the real device shows.
+  const LOGO = { 1: 'm4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z', 2: 'M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z' };
+  const ACCENT = { 1: '#d97757', 2: '#19c3a0' }, LOGO_FILL = { 1: '#d97757', 2: '#fff' };
+  const scenes = [
+    { page: 0, text: 'the overview: three sessions working or done across Claude Code and Codex.' },
+    { page: 0, wide: true, text: 'tipped onto its side, the overview puts both agents side by side.' },
+    { page: 1, color: '#4696ff', count: 2, state: 'WORKING', name: '2 sessions', week: 62, sess: 45, text: 'the Claude page, with two sessions working.' },
+    { page: 1, color: '#ffb000', count: 1, state: 'NEEDS YOU', name: 'web-app', week: 61, sess: 43, glow: true, text: 'one session is waiting for you to answer.' },
+    { page: 1, color: '#3cd26e', count: 2, state: 'DONE', name: 'api-server', week: 60, sess: 41, text: 'both sessions have finished.' },
+    { page: 2, color: '#4696ff', count: 1, state: 'WORKING', name: 'mobile-app', week: 78, sess: -1, text: 'the Codex page, with one session working.' },
+  ];
+  const el = (id) => document.getElementById(id);
+  function show(s) {
+    document.querySelector('.device').classList.toggle('tipped', Boolean(s.wide));
+    el('wideView').toggleAttribute('hidden', !s.wide);
+    el('uprightView').toggleAttribute('hidden', Boolean(s.wide));
+    for (let p = 0; p < 3; p++) el('d' + p).setAttribute('fill', p === s.page ? '#fff' : '#464650');
+    el('allView').toggleAttribute('hidden', s.page !== 0);
+    el('agentView').toggleAttribute('hidden', s.page === 0);
+    el('now').innerHTML = '<b>On the screen:</b> ' + s.text;
+    if (s.page === 0) return;
+    el('logo').setAttribute('d', LOGO[s.page]);
+    el('logo').setAttribute('fill', LOGO_FILL[s.page]);
+    el('weekPct').textContent = s.week + '%';
+    el('weekBar').setAttribute('width', 119 * s.week / 100);
+    el('weekBar').setAttribute('fill', ACCENT[s.page]);
+    const hasSess = s.sess >= 0;
+    el('sessPct').textContent = hasSess ? s.sess + '%' : '--';
+    el('sessBar').setAttribute('width', hasSess ? 119 * s.sess / 100 : 0);
+    el('sessBar').setAttribute('fill', ACCENT[s.page]);
+    el('sessBar').setAttribute('opacity', 0.65);
+    el('box').setAttribute('stroke', s.color);
+    for (const id of ['count', 'state']) el(id).setAttribute('fill', s.color);
+    el('box').classList.toggle('glow', Boolean(s.glow));
+    el('count').textContent = s.count;
+    el('state').textContent = s.state;
+    el('name').textContent = s.name;
+  }
+  let i = 0;
+  show(scenes[0]);
+  setInterval(() => show(scenes[i = (i + 1) % scenes.length]), 3500);
+</script>
