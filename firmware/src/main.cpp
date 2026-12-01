@@ -56,7 +56,7 @@ struct Rgb {
 };
 
 static const int MAX_SESSIONS = 12;
-static const char *FIRMWARE_VERSION = "1.1";
+static const char *FIRMWARE_VERSION = "1.2";
 
 static const int AGENT_COUNT = 2;
 static const int PAGE_COUNT = AGENT_COUNT + 1;  // one page per agent, then the status page
@@ -67,7 +67,8 @@ static const Rgb AGENT_ACCENTS[AGENT_COUNT] = {{217, 119, 87}, {25, 195, 160}};
 
 static const uint32_t LINK_TIMEOUT_MS = 10000;
 static const uint32_t DETAIL_TIMEOUT_MS = 10000;
-static const uint32_t BATTERY_POLL_MS = 5000;
+static const uint32_t BATTERY_POLL_MS = 500;
+static const int BATTERY_SAMPLES = 20;  // 10 seconds of readings
 static const uint32_t DEMO_DELAY_MS = 15000;  // with no Mac talking to it for this long, show the demo
 static const uint32_t DEMO_SCENE_MS = 4000;
 
@@ -106,6 +107,9 @@ static bool frameWanted = true;      // draw on the next pass instead of waiting
 
 static int batteryLevel = -1;  // 0..100, or -1 if the board cannot report it
 static bool batteryCharging = false;
+static int batteryMv = 0;     // battery voltage in millivolts, steadied over the last readings
+static int batteryMvLow = 0;  // lowest and highest single reading in that time,
+static int batteryMvHigh = 0; // shown on the status page
 
 // Demo mode: sample data shown while nothing is connected, so the device
 // looks alive out of the box. Real data from the Mac always replaces it.
@@ -220,11 +224,27 @@ static void followAttention() {
 // ---- Serial protocol --------------------------------------------------------
 static void applyPairCode(const char *code);
 
+// Power readings once a second over USB, for troubleshooting. Off until the
+// Mac asks with {"debug":true}, since nothing normally reads what is sent.
+static bool debugPower = false;
+static void reportPower(uint32_t now) {
+  static uint32_t last = 0;
+  if (!debugPower || now - last < 1000) return;
+  last = now;
+  auto &pm = M5.Power.M5pm1;
+  uint8_t pins = 0xFF;
+  pm.getGPIOInputBits(&pins);
+  usbSerial.printf("pwr t=%lu bat=%d vbus=%d out5=%d cfg=%02x pins=%02x src=%02x\n", (unsigned long)(now / 1000),
+                   (int)pm.getBatteryVoltage(), (int)pm.getVBUSVoltage(), (int)pm.get5VoutVoltage(),
+                   pm.readRegister8(0x06), pins, pm.readRegister8(0x04));
+}
+
 // fromUsb is true for lines that arrived over the cable; only those may pair.
 static void handleLine(const char *line, bool fromUsb) {
   JsonDocument doc;
   if (deserializeJson(doc, line)) return;
   JsonArrayConst list = doc["s"];
+  if (fromUsb && doc["debug"].is<bool>()) debugPower = doc["debug"];
   if (fromUsb && (doc["unpair"] | false)) {
     // Sent by bin/unpair.mjs to get a device ready to give away.
     prefs.remove("pair");
@@ -407,12 +427,33 @@ static void readButtons(uint32_t now) {
   if (detailIndex >= 0 && now - detailShownAt > DETAIL_TIMEOUT_MS) detailIndex = -1;
 }
 
+// The board reports a battery voltage that jumps about from one reading to the
+// next, so the level is worked out from the middle of the last 20 readings.
 static void readBattery(uint32_t now) {
   static uint32_t lastRead = 0;
+  static int16_t samples[BATTERY_SAMPLES];
+  static int count = 0, next = 0;
   if (lastRead != 0 && now - lastRead < BATTERY_POLL_MS) return;
   lastRead = now;
-  batteryLevel = M5.Power.getBatteryLevel();
   batteryCharging = M5.Power.isCharging() == m5::Power_Class::is_charging;
+
+  int mv = M5.Power.getBatteryVoltage();
+  if (mv <= 0) {
+    if (count == 0) batteryLevel = -1;
+    return;
+  }
+  samples[next] = mv;
+  next = (next + 1) % BATTERY_SAMPLES;
+  if (count < BATTERY_SAMPLES) count++;
+
+  int16_t sorted[BATTERY_SAMPLES];
+  memcpy(sorted, samples, sizeof(int16_t) * count);
+  std::sort(sorted, sorted + count);
+  batteryMvLow = sorted[0];
+  batteryMvHigh = sorted[count - 1];
+  batteryMv = sorted[count / 2];
+  // The same scale M5Unified uses: 3.30 V is empty, 4.10 V is full.
+  batteryLevel = constrain((batteryMv - 3300) * 100 / 800, 0, 100);
 }
 
 // ---- USB setup drive --------------------------------------------------------
@@ -796,9 +837,9 @@ static void drawStatusPage(uint32_t now) {
   drawBattery();
 
   int y = 48;
-  const int step = 20;
+  const int step = 18;
   if (batteryLevel >= 0) {
-    snprintf(text, sizeof(text), "%d%%", batteryLevel);
+    snprintf(text, sizeof(text), "%d%%  %d.%02dV", batteryLevel, batteryMv / 1000, batteryMv % 1000 / 10);
     statusRow(y, "Battery", text, batteryLevel <= 15 ? color(C_RED) : TFT_WHITE);
   } else {
     statusRow(y, "Battery", "-", grey);
@@ -811,6 +852,8 @@ static void drawStatusPage(uint32_t now) {
   statusRow(y += step, "Paired", pairCode[0] ? pairCode : "no", pairCode[0] ? TFT_WHITE : amber);
   agentStatus(0, "Claude", y += step, linked);
   agentStatus(1, "Codex", y += step, linked);
+  snprintf(text, sizeof(text), "%d-%d", batteryMvLow, batteryMvHigh);
+  statusRow(y += step, "Batt mV", text, grey);
   statusRow(y += step, "Firmware", FIRMWARE_VERSION, grey);
 }
 
@@ -906,6 +949,10 @@ void setup() {
   cfg.internal_spk = false;
   cfg.internal_rtc = false;
   M5.begin(cfg);
+  M5.Power.setBatteryCharge(true);  // on by default, but make sure of it
+  // M5Unified switches on the 5 V supply for add-ons by default. Nothing is
+  // attached here, and while it is on the battery will not charge.
+  M5.Power.setExtOutput(false);
   setCpuFrequencyMhz(80);  // plenty for this job, and the lowest speed Bluetooth allows
   M5.Display.setRotation(0);  // upright: 135 wide, 240 tall
   M5.Display.setBrightness(150);
@@ -939,6 +986,7 @@ void loop() {
   tick = now;
   M5.update();
   readSerial();
+  reportPower(now);
   readBluetooth();
   readButtons(now);
   if ((M5.BtnA.wasPressed() || M5.BtnB.wasPressed()) && !isLinked(now)) demoHoldUntil = now + DEMO_HOLD_MS;
