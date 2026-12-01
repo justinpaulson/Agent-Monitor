@@ -1,0 +1,223 @@
+<title>Agent Monitor</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  /* Layout: the device stands at the left of the opener like an object on a desk;
+     everything after it is one quiet reading column with a narrow label rail. */
+  :root {
+    --bg: #f3f4f7;
+    --surface: #ffffff;
+    --fg: #15161c;
+    --muted: #5d606e;
+    --line: #dcdee6;
+    --accent: #b4532f;
+    --working: #2f7be6;
+    --needs: #b97800;
+    --done: #1f9d4f;
+    --shell: #2a2a31;
+    --display: "Space Grotesk", "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+    --body: Inter, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101116; --surface: #191a21; --fg: #eef0f5; --muted: #9a9dad; --line: #2b2d38;
+      --accent: #e08a68; --working: #5aa2ff; --needs: #ffb000; --done: #3cd26e; --shell: #33343d;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101116; --surface: #191a21; --fg: #eef0f5; --muted: #9a9dad; --line: #2b2d38;
+    --accent: #e08a68; --working: #5aa2ff; --needs: #ffb000; --done: #3cd26e; --shell: #33343d;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--fg); font: 16px/1.6 var(--body); }
+  .wrap { max-width: 880px; margin: 0 auto; padding-block: 40px 64px;
+          padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
+  a { color: var(--accent); text-underline-offset: 3px; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  h1, h2 { font-family: var(--display); text-wrap: balance; margin: 0; }
+  p { margin: 0; }
+
+  /* Opener */
+  .hero { display: flex; flex-wrap: wrap; align-items: center; gap: 36px 48px; }
+  .device { flex: none; width: 168px; margin: 0 auto; }
+  .device svg { display: block; width: 100%; height: auto; }
+  .hero-text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font-size: clamp(2.4rem, 7vw, 3.6rem); line-height: 1; letter-spacing: -0.03em; }
+  .lede { font-size: 1.15rem; line-height: 1.5; max-width: 34em; }
+  .now { font: 0.8rem/1.4 var(--mono); color: var(--muted); min-height: 2.8em; }
+  .now b { color: var(--fg); font-weight: 600; }
+  .links { display: flex; flex-wrap: wrap; gap: 10px; }
+  .btn { display: inline-block; padding: 9px 16px; border-radius: 8px; font-weight: 600; font-size: 0.95rem; text-decoration: none;
+         border: 1px solid var(--line); color: var(--fg); background: var(--surface); }
+  .btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+
+  /* Sections: label rail + content */
+  section { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px 32px; padding-top: 36px; margin-top: 44px; border-top: 1px solid var(--line); }
+  h2 { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); padding-top: 4px; }
+  .body { display: flex; flex-direction: column; gap: 14px; max-width: 62ch; }
+  @media (max-width: 640px) { section { grid-template-columns: minmax(0, 1fr); } }
+
+  .legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .legend li { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: baseline; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; transform: translateY(1px); }
+  .key { font: 600 0.85rem var(--mono); }
+  .steps { margin: 0; padding-left: 1.3em; display: grid; gap: 10px; }
+  .steps li { padding-left: 4px; }
+  .note { color: var(--muted); font-size: 0.93rem; }
+  code { font: 0.86em var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+  pre { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font: 0.82rem/1.5 var(--mono); }
+  dl { margin: 0; display: grid; gap: 12px; }
+  dt { font-weight: 600; }
+  dd { margin: 0; color: var(--muted); }
+  video { width: 100%; border-radius: 10px; background: #000; display: block; }
+  footer { margin-top: 56px; color: var(--muted); font-size: 0.85rem; }
+
+  @media (prefers-reduced-motion: no-preference) { .glow { animation: glow 2.4s ease-in-out infinite; } }
+  @keyframes glow { 50% { opacity: 0.45; } }
+</style>
+
+<div class="wrap">
+  <header class="hero">
+    <div class="device">
+      <!-- The screen, drawn to the firmware's layout: 135 x 240 pixels. -->
+      <svg viewBox="0 0 159 300" role="img" aria-label="The Agent Monitor screen, cycling through what it shows">
+        <rect width="159" height="300" rx="18" fill="var(--shell)"/>
+        <rect x="12" y="14" width="135" height="240" rx="6" fill="#000"/>
+        <g transform="translate(12 14)" font-family="Helvetica, Arial, sans-serif">
+          <circle id="logo" cx="21" cy="19" r="10" fill="none" stroke="#d97757" stroke-width="3" stroke-dasharray="2.2 3.6"/>
+          <rect x="105.5" y="13.5" width="19" height="10" fill="none" stroke="#bebecd"/><rect x="107" y="15" width="12" height="7" fill="#bebecd"/>
+          <text x="8" y="52" font-size="11" fill="#828291">WEEK</text><text id="weekPct" x="127" y="52" font-size="11" fill="#bebecd" text-anchor="end">62%</text>
+          <rect x="8" y="57" width="119" height="7" rx="3" fill="#26262c"/><rect id="weekBar" x="8" y="57" width="74" height="7" rx="3" fill="#d97757"/>
+          <text x="8" y="82" font-size="11" fill="#828291">5 HR</text><text id="sessPct" x="127" y="82" font-size="11" fill="#bebecd" text-anchor="end">45%</text>
+          <rect x="8" y="87" width="119" height="6" rx="3" fill="#26262c"/><rect id="sessBar" x="8" y="87" width="54" height="6" rx="3" fill="#8d4d38"/>
+          <rect id="box" x="5" y="108" width="125" height="110" rx="8" fill="none" stroke="#4696ff" stroke-width="2"/>
+          <text id="count" x="67" y="156" font-size="46" font-weight="700" fill="#4696ff" text-anchor="middle">2</text>
+          <text id="state" x="67" y="185" font-size="13" font-weight="700" fill="#4696ff" text-anchor="middle">WORKING</text>
+          <text id="name" x="67" y="205" font-size="12" fill="#aaaab9" text-anchor="middle">web-app</text>
+          <circle cx="46" cy="232" r="3" fill="#464650"/><circle id="d0" cx="60" cy="232" r="3" fill="#fff"/><circle id="d1" cx="74" cy="232" r="3" fill="#464650"/><circle cx="88" cy="232" r="2" fill="#464650"/>
+        </g>
+        <rect x="12" y="264" width="135" height="24" rx="8" fill="#3a3a44"/>
+      </svg>
+    </div>
+    <div class="hero-text">
+      <h1>Agent Monitor</h1>
+      <p class="lede">A pocket-sized desk display for your AI coding agents. It shows what Claude Code and Codex are doing, how much of your plan is left, and glows amber when one of them is waiting on you.</p>
+      <p class="now" id="now" aria-live="off"><b>On the screen:</b> two Claude Code sessions are working.</p>
+      <div class="links">
+        <a class="btn primary" href="https://github.com/justinpaulson/Agent-Monitor">Code on GitHub</a>
+        <a class="btn" href="#setup">Set it up</a>
+      </div>
+    </div>
+  </header>
+
+  <section id="video-section" hidden>
+    <h2>See it run</h2>
+    <div class="body"><video id="video" controls playsinline preload="metadata"></video></div>
+  </section>
+
+  <section>
+    <h2>Reading the screen</h2>
+    <div class="body">
+      <ul class="legend">
+        <li><span class="key">▬</span><span><b>Bars</b> show how much of your weekly and 5-hour allowance is left. They start full and drain.</span></li>
+        <li><span><i class="dot" style="background:var(--working)"></i></span><span><b>Blue</b>: sessions are working.</span></li>
+        <li><span><i class="dot" style="background:var(--needs)"></i></span><span><b>Amber, glowing</b>: a session needs you.</span></li>
+        <li><span><i class="dot" style="background:var(--done)"></i></span><span><b>Green</b>: finished.</span></li>
+        <li><span class="key">B</span><span><b>Side button</b>: an overview of both agents, then Claude, then Codex, then a status page.</span></li>
+        <li><span class="key">A</span><span><b>Front button</b>: step through sessions one at a time for time worked, tokens used, files changed and tool calls.</span></li>
+      </ul>
+      <p class="note">Straight out of the box it plays a demo, marked DEMO, until it has been set up.</p>
+    </div>
+  </section>
+
+  <section id="setup">
+    <h2>Set it up</h2>
+    <div class="body">
+      <ol class="steps">
+        <li>Plug it into your Mac with a USB-C data cable. A drive called <b>AGENTMON</b> appears.</li>
+        <li>Open the drive and double-click <b>Install Agent Monitor</b>.</li>
+        <li>Allow Bluetooth when macOS asks. After that it works with or without the cable.</li>
+        <li>If you use Codex, run <code>/hooks</code> in it once and approve the Agent Monitor entries.</li>
+      </ol>
+      <p class="note">It needs a Mac with Node.js. Bluetooth also needs Apple's command line tools (<code>xcode-select --install</code>); without them it still works over USB.</p>
+      <p>Prefer the terminal? This runs the same installer:</p>
+      <pre>curl -fsSL https://raw.githubusercontent.com/justinpaulson/Agent-Monitor/main/install.sh | sh</pre>
+    </div>
+  </section>
+
+  <section>
+    <h2>Good to know</h2>
+    <div class="body">
+      <dl>
+        <div><dt>It is tied to your Mac</dt><dd>Plugging it in pairs it. It then only accepts data from that Mac, so it never shows someone else's sessions.</dd></div>
+        <div><dt>The battery is small</dt><dd>On battery the screen sleeps after 45 seconds with no change, and the device switches off after five minutes with no Mac nearby. The power button on the side turns it back on. Plugged in, it stays on.</dd></div>
+        <div><dt>Claude usage can lag</dt><dd>It borrows the login Claude Code already has. If Claude Code has not run for a while, the bars keep the last reading and catch up the next time it runs.</dd></div>
+        <div><dt>Starting over</dt><dd>Hold the front button while plugging it in. It forgets the Mac it was paired with and the AGENTMON drive comes back.</dd></div>
+        <div><dt>Dark screen?</dt><dd>Press the side button. If that does nothing, press the power button.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section>
+    <h2>Make it yours</h2>
+    <div class="body">
+      <p>It is an <a href="https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit">M5StickS3</a>: an ESP32-S3 with a 135 × 240 screen, two buttons, Bluetooth and a battery in one case. Everything on it is open, and you can reflash it with whatever you like.</p>
+      <ul class="legend">
+        <li><span class="key">→</span><span><a href="https://github.com/justinpaulson/Agent-Monitor">The repository</a>, with the full README</span></li>
+        <li><span class="key">→</span><span><a href="https://github.com/justinpaulson/Agent-Monitor/tree/main/firmware">Firmware</a>: what draws the screen (PlatformIO, C++)</span></li>
+        <li><span class="key">→</span><span><a href="https://github.com/justinpaulson/Agent-Monitor/tree/main/daemon">Mac daemon</a>: tracks sessions and usage (Node.js, no dependencies)</span></li>
+        <li><span class="key">→</span><span><a href="https://github.com/justinpaulson/Agent-Monitor/issues">Issues</a>: report a problem or suggest something</span></li>
+      </ul>
+      <p class="note">To remove it from a Mac, run <code>node ~/.agent-monitor/app/bin/install.mjs --uninstall</code>.</p>
+    </div>
+  </section>
+
+  <footer>Built with Claude Code. Not an Anthropic or OpenAI product.</footer>
+</div>
+
+<script>
+  // The drawing cycles through the scenes the real device shows.
+  const CLAUDE = '#d97757', CLAUDE_DIM = '#8d4d38', CODEX = '#e8e8ee', CODEX_DIM = '#8a8a96';
+  const scenes = [
+    { page: 0, color: '#4696ff', count: 2, state: 'WORKING', name: 'web-app', week: 62, sess: 45, text: 'two Claude Code sessions are working.' },
+    { page: 0, color: '#ffb000', count: 1, state: 'NEEDS YOU', name: 'web-app', week: 61, sess: 43, glow: true, text: 'one session is waiting for you to answer.' },
+    { page: 0, color: '#3cd26e', count: 2, state: 'DONE', name: 'api-server', week: 60, sess: 41, text: 'both sessions have finished.' },
+    { page: 1, color: '#4696ff', count: 1, state: 'WORKING', name: 'mobile-app', week: 88, sess: -1, text: 'the Codex page, with one session working.' },
+  ];
+  const el = (id) => document.getElementById(id);
+  function show(s) {
+    const accent = s.page ? CODEX : CLAUDE, dim = s.page ? CODEX_DIM : CLAUDE_DIM;
+    el('logo').setAttribute('stroke', accent);
+    el('logo').setAttribute('stroke-dasharray', s.page ? 'none' : '2.2 3.6');
+    el('weekPct').textContent = s.week + '%';
+    el('weekBar').setAttribute('width', 119 * s.week / 100);
+    el('weekBar').setAttribute('fill', accent);
+    const hasSess = s.sess >= 0;
+    el('sessPct').textContent = hasSess ? s.sess + '%' : '--';
+    el('sessBar').setAttribute('width', hasSess ? 119 * s.sess / 100 : 0);
+    el('sessBar').setAttribute('fill', dim);
+    for (const id of ['box']) el(id).setAttribute('stroke', s.color);
+    for (const id of ['count', 'state']) el(id).setAttribute('fill', s.color);
+    el('box').classList.toggle('glow', Boolean(s.glow));
+    el('count').textContent = s.count;
+    el('state').textContent = s.state;
+    el('name').textContent = s.name;
+    el('d0').setAttribute('fill', s.page ? '#464650' : '#fff');
+    el('d1').setAttribute('fill', s.page ? '#fff' : '#464650');
+    el('now').innerHTML = '<b>On the screen:</b> ' + s.text;
+  }
+  let i = 0;
+  show(scenes[0]);
+  setInterval(() => show(scenes[i = (i + 1) % scenes.length]), 3500);
+
+  // A demo video is shown only if one has been published beside the page.
+  fetch('demo.mp4', { method: 'HEAD' }).then((r) => {
+    if (!r.ok) return;
+    el('video').src = 'demo.mp4';
+    el('video-section').hidden = false;
+  }).catch(() => {});
+</script>

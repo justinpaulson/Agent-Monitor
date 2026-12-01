@@ -26,7 +26,7 @@
   <button class="btn-a" id="btnA" title="Button A: step through sessions">A</button>
   <button class="btn-b" id="btnB" title="Button B: switch between Claude and Codex">B</button>
 </div>
-<div class="hint">Button A steps through sessions. Button B (side) switches between Claude and Codex. Keys: A and B.</div>
+<div class="hint">Button A steps through sessions. Button B (side) steps through the overview, Claude, Codex and status pages. Keys: A and B.</div>
 <div class="row">
   <button data-demo="start">+ Claude session</button>
   <button data-demo="startx">+ Codex session</button>
@@ -45,7 +45,9 @@ const ctx = canvas.getContext('2d');
 ctx.scale(2, 2);
 const W = 135, H = 240, CX = 67, MARGIN = 8;
 const AGENTS = ['c', 'x'];
-const PAGE_COUNT = AGENTS.length + 1; // one page per agent, then the status page
+const PAGE_COUNT = AGENTS.length + 2; // the overview, one page per agent, then the status page
+// Which agent's page is showing, or undefined on the overview and the status page.
+const pageAgent = () => AGENTS[page - 1];
 const ACCENT = { c: [217, 119, 87], x: [25, 195, 160] };
 // Agent logos as SVG outlines on a 24x24 grid (from the Simple Icons set).
 // The firmware uses bitmaps made from these by exportLogoHeader() below.
@@ -58,6 +60,7 @@ const LOGO_COLOR = { c: [217, 119, 87], x: [255, 255, 255] };
 const STATE_RGB = { a: [255, 176, 0], w: [70, 150, 255], d: [60, 210, 110], i: [110, 110, 122] };
 const TRACK = [38, 38, 44], GREY = [130, 130, 145], RED = [235, 70, 60], LIGHT = [190, 190, 205];
 const BOLD = 'bold 13px Helvetica, Arial, sans-serif', SMALL = '12px Helvetica, Arial, sans-serif';
+const TINY = '8px Menlo, monospace', COUNT = 'bold 19px Helvetica, Arial, sans-serif';
 
 let sessions = [], usage = { c: [-1, -1], x: [-1, -1] };
 let lastMessageAt = 0, everConnected = false;
@@ -169,20 +172,58 @@ function drawBattery() {
   if (powered) drawBolt(x + 10, y + 5.500, 5, '#fff');
 }
 
-// Dots along the bottom: one per agent (amber when it is waiting on you), then
-// a smaller one for the status page.
+// Dots along the bottom: the overview, one per agent (amber when it is waiting
+// on you), then a smaller one for the status page.
 function drawPageDots() {
   const x = CX - 7 * (PAGE_COUNT - 1);
   for (let i = 0; i < PAGE_COUNT; i++) {
-    const waiting = i < AGENTS.length && needsAttention(AGENTS[i]);
+    const waiting = AGENTS[i - 1] && needsAttention(AGENTS[i - 1]);
     ctx.beginPath();
-    ctx.arc(x + i * 14, 232, i < AGENTS.length ? 3 : 2, 0, 2 * Math.PI);
+    ctx.arc(x + i * 14, 232, i <= AGENTS.length ? 3 : 2, 0, 2 * Math.PI);
     ctx.fillStyle = waiting ? rgb(STATE_RGB.a) : i === page ? '#fff' : rgb([70, 70, 80]);
     ctx.fill();
   }
 }
 
-// The third page: the state of the device and its links. The simulator has no
+// A slim usage row for the overview: label, a bar that drains, percent left.
+function overviewUsage(label, used, y, color) {
+  const left = used < 0 ? -1 : 100 - Math.min(used, 100);
+  text(label, MARGIN, y, TINY, rgb(GREY), 'left');
+  text(left < 0 ? '--' : `${left}%`, W - MARGIN, y, SMALL, rgb(LIGHT), 'right');
+  const barX = 38, barWidth = 54;
+  roundRect(barX, y - 3, barWidth, 6, 3, rgb(TRACK));
+  if (left > 0) roundRect(barX, y - 3, Math.max(4, barWidth * left / 100), 6, 3, left <= 10 ? rgb(RED) : color);
+}
+
+// One agent's block on the overview: its logo, how many sessions are working,
+// waiting on you and done, and its two usage bars.
+function drawOverviewAgent(agent, top, now) {
+  const counts = ['w', 'a', 'd'].map((state) => forAgent(agent).filter((s) => s[1] === state).length);
+  if (counts[1] > 0) {
+    ctx.strokeStyle = rgb(STATE_RGB.a, 0.45 + 0.55 * pulse(now, 4000));
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(2.5, top - 3.5, W - 5, 87, 8);
+    ctx.stroke();
+  }
+  drawLogo(ctx, agent, MARGIN + LOGO_SIZE / 2, top + 20, rgb(LOGO_COLOR[agent]));
+  ['w', 'a', 'd'].forEach((state, k) => {
+    const cx = 55 + k * 30;
+    text(String(counts[k]), cx, top + 14, COUNT, rgb(counts[k] ? STATE_RGB[state] : [70, 70, 80]));
+    text(['WORK', 'YOU', 'DONE'][k], cx, top + 32, TINY, rgb(counts[k] ? LIGHT : STATE_RGB.i));
+  });
+  overviewUsage('WEEK', usage[agent][0], top + 52, rgb(ACCENT[agent]));
+  overviewUsage('5 HR', usage[agent][1], top + 70, rgb(ACCENT[agent], 0.65));
+}
+
+// The first page: every agent at a glance.
+function drawOverview(now) {
+  text('ALL', MARGIN, 19, BOLD, '#fff', 'left');
+  drawBattery();
+  AGENTS.forEach((agent, i) => drawOverviewAgent(agent, 42 + i * 94, now));
+}
+
+// The last page: the state of the device and its links. The simulator has no
 // real device, so the hardware rows show what a plugged-in device would.
 function drawStatusPage() {
   const green = rgb(STATE_RGB.d), amber = rgb(STATE_RGB.a), grey = rgb(GREY), blue = rgb(STATE_RGB.w);
@@ -213,12 +254,13 @@ function drawStatusPage() {
 }
 
 function drawPage(now) {
-  if (page >= AGENTS.length) {
-    drawStatusPage();
+  if (!pageAgent()) {
+    if (page === 0) drawOverview(now);
+    else drawStatusPage();
     drawPageDots();
     return;
   }
-  const agent = AGENTS[page], accent = ACCENT[agent];
+  const agent = pageAgent(), accent = ACCENT[agent];
   const [week, session] = usage[agent];
   const mine = forAgent(agent);
 
@@ -265,14 +307,14 @@ function drawPage(now) {
 // while the daemon cannot be reached). Real data always replaces it.
 function showDemoScene(scene) {
   usage = { c: [38, 55], x: [22, -1] };
-  const waiting = scene === 1 || scene === 2;
+  const waiting = scene === 2 || scene === 3;
   sessions = [
     ['c', waiting ? 'a' : 'w', 'web-app', 742, 48200, 5, 23],
     ['c', 'w', 'api-server', 215, 12900, 2, 9],
     ['x', 'd', 'mobile-app', 1560, 96400, 11, 47],
   ];
-  page = scene >= 3 ? 1 : 0;
-  detailIndex = scene === 2 || scene === 4 ? 0 : -1;
+  page = scene === 0 ? 0 : scene >= 4 ? 2 : 1;
+  detailIndex = scene === 3 || scene === 5 ? 0 : -1;
   detailShownAt = performance.now();
 }
 function updateDemo(now, linked) {
@@ -281,7 +323,7 @@ function updateDemo(now, linked) {
   if (now - unlinkedSince < DEMO_DELAY_MS) return;
   // After a button press the demo stops turning pages for a while.
   if (now < demoHoldUntil) return;
-  const scene = Math.floor((now - unlinkedSince - DEMO_DELAY_MS) / DEMO_SCENE_MS) % 6;
+  const scene = Math.floor((now - unlinkedSince - DEMO_DELAY_MS) / DEMO_SCENE_MS) % 7;
   if (!demoActive || scene !== demoScene) {
     demoActive = true;
     demoScene = scene;
@@ -297,7 +339,7 @@ function render() {
   if (detailIndex >= 0 && now - detailShownAt > 10000) detailIndex = -1;
 
   updateDemo(now, linked);
-  if (demoActive && !linked && demoScene === 5 && now >= demoHoldUntil) {
+  if (demoActive && !linked && demoScene === 6 && now >= demoHoldUntil) {
     // An unpaired device adds a "how to set me up" screen to the demo.
     drawBattery();
     text('SET ME UP', CX, 64, BOLD, rgb(STATE_RGB.a));
@@ -327,19 +369,19 @@ function switchPage() {
 }
 // Button A: step through this agent's sessions, then back to the summary.
 function nextSession() {
-  const count = page < AGENTS.length ? forAgent(AGENTS[page]).length : 0;
+  const count = pageAgent() ? forAgent(pageAgent()).length : 0;
   if (!count) return;
   detailIndex = detailIndex + 1 >= count ? -1 : detailIndex + 1;
   detailShownAt = performance.now();
 }
 
 // Jump to an agent's page when it starts waiting on you, unless the page
-// you are looking at is waiting too.
+// you are looking at is waiting too. The overview stays put: it shows who is waiting.
 function followAttention() {
   AGENTS.forEach((a, i) => {
     const now = needsAttention(a);
-    if (now && !hadAttention[a] && !(page < AGENTS.length && needsAttention(AGENTS[page]))) {
-      page = i;
+    if (now && !hadAttention[a] && page !== 0 && !(pageAgent() && needsAttention(pageAgent()))) {
+      page = i + 1;
       detailIndex = -1;
     }
     hadAttention[a] = now;
@@ -366,7 +408,7 @@ async function poll() {
     hooksSeen = data.wire.h || [0, 0];
     deviceAttached = Boolean(data.device);
     helperAttached = Boolean(data.bluetoothHelper);
-    if (page < AGENTS.length && detailIndex >= forAgent(AGENTS[page]).length) detailIndex = -1;
+    if (pageAgent() && detailIndex >= forAgent(pageAgent()).length) detailIndex = -1;
     document.getElementById('status').textContent =
       data.device ? `Device connected: ${data.device}` : 'No device connected (simulator only)';
   } catch {

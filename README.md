@@ -9,10 +9,13 @@ session needs you.
   shows on plans that have one.
 - **Middle:** the most urgent session state and how many sessions are in it.
   Blue = working, amber with a slow glow = needs you, green = done.
-- **Button B (side):** step through the Claude page, the Codex page and a
-  status page. The display jumps to an agent by itself when it starts waiting
+- **Overview (first page):** for Claude and for Codex, how many sessions are
+  working, waiting on you and done, with both usage bars.
+- **Button B (side):** step through the overview, the Claude page, the Codex
+  page and a status page. From an agent's page, the display jumps to another
+  agent by itself when it starts waiting
   on you.
-- **Status page:** battery and power, whether the Mac is sending data and by
+- **Status page:** battery level, voltage and power, whether the Mac is sending data and by
   which route (USB or Bluetooth), the pairing code, whether each agent's hooks
   and usage are arriving, and the firmware version.
 - **Button A (front):** step through that agent's sessions one at a time. Each

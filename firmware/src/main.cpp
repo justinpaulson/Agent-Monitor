@@ -9,10 +9,11 @@
 //   state: a = needs attention, w = working, d = done, i = idle
 // u: plan usage percent per agent as [week, 5-hour session]; -1 = not available
 //
-// There is one page per agent. The two bars at the top show how much of that
+// The first page is an overview of every agent. Then there is one page per
+// agent, whose two bars at the top show how much of that
 // agent's weekly and 5-hour allowance is left; both start full and drain.
 //   Button A (front): step through the agent's sessions, then back to the summary.
-//   Button B (side):  switch between Claude and Codex.
+//   Button B (side):  overview, Claude, Codex, then the status page.
 //
 // With no Mac sending data for 15 seconds it plays a short demo, marked "DEMO".
 //
@@ -56,10 +57,10 @@ struct Rgb {
 };
 
 static const int MAX_SESSIONS = 12;
-static const char *FIRMWARE_VERSION = "1.2";
+static const char *FIRMWARE_VERSION = "1.3";
 
 static const int AGENT_COUNT = 2;
-static const int PAGE_COUNT = AGENT_COUNT + 1;  // one page per agent, then the status page
+static const int PAGE_COUNT = AGENT_COUNT + 2;  // the overview, one page per agent, then the status page
 static const char AGENT_IDS[AGENT_COUNT] = {'c', 'x'};
 static const uint8_t *AGENT_LOGOS[AGENT_COUNT] = {LOGO_CLAUDE, LOGO_CODEX};
 static const Rgb AGENT_LOGO_COLORS[AGENT_COUNT] = {{217, 119, 87}, {255, 255, 255}};
@@ -87,7 +88,7 @@ static uint32_t lastUsbLineAt = 0, lastBleLineAt = 0;  // when data last arrived
 static uint32_t lastMessageAt = 0;
 static bool everConnected = false;
 
-static int page = 0;          // 0..AGENT_COUNT-1 = an agent's page, AGENT_COUNT = the status page
+static int page = 0;          // 0 = the overview, 1..AGENT_COUNT = an agent's page, then the status page
 static int detailIndex = -1;  // -1 = summary view, else index within this agent's sessions
 static uint32_t detailShownAt = 0;
 static bool hadAttention[AGENT_COUNT] = {false, false};
@@ -184,8 +185,10 @@ static const char *stateWord(char state) {
 }
 
 // ---- Session helpers --------------------------------------------------------
-// The agent whose page is showing, or 0 on the status page (which matches no session).
-static char currentAgent() { return page < AGENT_COUNT ? AGENT_IDS[page] : 0; }
+// Which agent's page is showing, or -1 on the overview and the status page.
+static int agentIndex() { return page >= 1 && page <= AGENT_COUNT ? page - 1 : -1; }
+// That agent's letter, or 0 (which matches no session).
+static char currentAgent() { return agentIndex() >= 0 ? AGENT_IDS[agentIndex()] : 0; }
 
 static int countFor(char agent) {
   int n = 0;
@@ -209,12 +212,12 @@ static bool needsAttention(char agent) {
 }
 
 // Jump to an agent's page when it starts waiting on you, unless the page
-// being shown is waiting too.
+// being shown is waiting too. The overview stays put: it shows who is waiting.
 static void followAttention() {
   for (int i = 0; i < AGENT_COUNT; i++) {
     bool now = needsAttention(AGENT_IDS[i]);
-    if (now && !hadAttention[i] && !needsAttention(currentAgent())) {
-      page = i;
+    if (now && !hadAttention[i] && page != 0 && !needsAttention(currentAgent())) {
+      page = i + 1;
       detailIndex = -1;
     }
     hadAttention[i] = now;
@@ -559,7 +562,7 @@ static void loadDemoData(int scene) {
   usageSession[0] = 55;
   usageWeek[1] = 22;
   usageSession[1] = -1;
-  bool waiting = scene == 1 || scene == 2;  // one Claude session asks for approval
+  bool waiting = scene == 2 || scene == 3;  // one Claude session asks for approval
   demoSession(0, 'c', waiting ? 'a' : 'w', "web-app", 742, 48200, 5, 23);
   demoSession(1, 'c', 'w', "api-server", 215, 12900, 2, 9);
   demoSession(2, 'x', 'd', "mobile-app", 1560, 96400, 11, 47);
@@ -567,12 +570,12 @@ static void loadDemoData(int scene) {
 }
 
 static void showDemoScene(int scene) {
-  demoHint = scene == 5;
+  demoHint = scene == 6;
   lastActivityAt = tick;  // the demo keeps the screen awake
   frameWanted = true;
   loadDemoData(scene);
-  page = scene >= 3 ? 1 : 0;                       // scenes 3-4 show the Codex page
-  detailIndex = (scene == 2 || scene == 4) ? 0 : -1;  // scenes 2 and 4 open a session
+  page = scene == 0 ? 0 : scene >= 4 ? 2 : 1;      // the overview, then Claude (1-3), then Codex (4-5)
+  detailIndex = (scene == 3 || scene == 5) ? 0 : -1;  // scenes 3 and 5 open a session
   detailShownAt = tick;
 }
 
@@ -601,7 +604,7 @@ static void updateDemo(uint32_t now) {
   }
 
   uint32_t step = (now - unlinkedSince - delayMs) / DEMO_SCENE_MS;
-  int scene = pairCode[0] ? step % 5 : (step + 5) % 6;
+  int scene = pairCode[0] ? step % 6 : (step + 6) % 7;
   if (!demoActive || scene != demoScene) {
     demoActive = true;
     demoScene = scene;
@@ -796,15 +799,67 @@ static void drawSummary(char agent, int mine, uint32_t now) {
   }
 }
 
-// Dots along the bottom: one per agent (amber when it is waiting on you), then
-// a smaller one for the status page.
+// Dots along the bottom: the overview, one per agent (amber when it is waiting
+// on you), then a smaller one for the status page.
 static void drawPageDots() {
   int x = CX - 7 * (PAGE_COUNT - 1);
   for (int i = 0; i < PAGE_COUNT; i++) {
-    bool waiting = i < AGENT_COUNT && needsAttention(AGENT_IDS[i]);
+    bool agent = i >= 1 && i <= AGENT_COUNT;
+    bool waiting = agent && needsAttention(AGENT_IDS[i - 1]);
     uint16_t dot = waiting ? color(C_AMBER) : i == page ? TFT_WHITE : color({70, 70, 80});
-    canvas.fillCircle(x + i * 14, 232, i < AGENT_COUNT ? 3 : 2, dot);
+    canvas.fillCircle(x + i * 14, 232, i <= AGENT_COUNT ? 3 : 2, dot);
   }
+}
+
+// A slim usage row for the overview: label, a bar that drains, percent left.
+static void overviewUsage(const char *label, int used, int y, uint16_t fg) {
+  int left = used < 0 ? -1 : 100 - (used > 100 ? 100 : used);
+  char pct[8] = "--";
+  if (left >= 0) snprintf(pct, sizeof(pct), "%d%%", left);
+  drawText(label, MARGIN, y, &fonts::Font0, color(C_TEXT_GREY), middle_left);
+  drawText(pct, W - MARGIN, y, &fonts::Font2, color(C_LIGHT), middle_right);
+  const int barX = 38, barWidth = 54;
+  canvas.fillRoundRect(barX, y - 3, barWidth, 6, 3, color(C_TRACK));
+  if (left > 0) {
+    int filled = barWidth * left / 100;
+    if (filled < 4) filled = 4;
+    canvas.fillRoundRect(barX, y - 3, filled, 6, 3, left <= 10 ? color(C_RED) : fg);
+  }
+}
+
+// One agent's block on the overview: its logo, how many sessions are working,
+// waiting on you and done, and its two usage bars.
+static void drawOverviewAgent(int i, int top, uint32_t now) {
+  static const char STATES[3] = {'w', 'a', 'd'};
+  static const char *LABELS[3] = {"WORK", "YOU", "DONE"};
+  int counts[3] = {0, 0, 0};
+  for (int n = 0; n < sessionCount; n++) {
+    if (sessions[n].agent != AGENT_IDS[i]) continue;
+    for (int k = 0; k < 3; k++) counts[k] += sessions[n].state == STATES[k];
+  }
+  // The same slow glow as an agent's own page when one of its sessions is waiting.
+  if (counts[1] > 0) {
+    canvas.drawRoundRect(2, top - 4, W - 4, 88, 8, color(C_AMBER, 0.45f + 0.55f * pulse(now, 4000)));
+  }
+
+  drawLogo(AGENT_LOGOS[i], MARGIN + LOGO_SIZE / 2, top + 20, AGENT_LOGO_COLORS[i]);
+  for (int k = 0; k < 3; k++) {
+    int cx = 55 + k * 30;
+    char number[8];
+    snprintf(number, sizeof(number), "%d", counts[k]);
+    Rgb rgb = counts[k] ? stateRgb(STATES[k]) : Rgb{70, 70, 80};
+    drawText(number, cx, top + 14, &fonts::FreeSansBold12pt7b, color(rgb));
+    drawText(LABELS[k], cx, top + 32, &fonts::Font0, color(counts[k] ? C_LIGHT : C_IDLE_GREY));
+  }
+  overviewUsage("WEEK", usageWeek[i], top + 52, color(AGENT_ACCENTS[i]));
+  overviewUsage("5 HR", usageSession[i], top + 70, color(AGENT_ACCENTS[i], 0.65f));
+}
+
+// The first page: every agent at a glance.
+static void drawOverview(uint32_t now) {
+  drawText("ALL", MARGIN, 19, &fonts::FreeSansBold9pt7b, TFT_WHITE, middle_left);
+  drawBattery();
+  for (int i = 0; i < AGENT_COUNT; i++) drawOverviewAgent(i, 42 + i * 94, now);
 }
 
 static void statusRow(int y, const char *label, const char *value, uint16_t fg) {
@@ -825,7 +880,7 @@ static void agentStatus(int i, const char *label, int y, bool linked) {
 
 static bool isLinked(uint32_t now);
 
-// The third page: the state of the device and its links, for troubleshooting.
+// The last page: the state of the device and its links, for troubleshooting.
 static void drawStatusPage(uint32_t now) {
   uint16_t grey = color(C_TEXT_GREY), green = color(C_GREEN), amber = color(C_AMBER);
   bool linked = isLinked(now);
@@ -858,19 +913,21 @@ static void drawStatusPage(uint32_t now) {
 }
 
 static void drawPage(uint32_t now) {
-  if (page >= AGENT_COUNT) {
-    drawStatusPage(now);
+  int i = agentIndex();
+  if (i < 0) {
+    if (page == 0) drawOverview(now);
+    else drawStatusPage(now);
     drawPageDots();
     return;
   }
-  char agent = AGENT_IDS[page];
-  Rgb accent = AGENT_ACCENTS[page];
+  char agent = AGENT_IDS[i];
+  Rgb accent = AGENT_ACCENTS[i];
   int mine = countFor(agent);
 
-  drawLogo(AGENT_LOGOS[page], MARGIN + LOGO_SIZE / 2, 19, AGENT_LOGO_COLORS[page]);
+  drawLogo(AGENT_LOGOS[i], MARGIN + LOGO_SIZE / 2, 19, AGENT_LOGO_COLORS[i]);
   drawBattery();
-  usageRow("WEEK", usageWeek[page], 48, 7, color(accent));
-  if (usageSession[page] >= 0) usageRow("5 HR", usageSession[page], 78, 6, color(accent, 0.65f));
+  usageRow("WEEK", usageWeek[i], 48, 7, color(accent));
+  if (usageSession[i] >= 0) usageRow("5 HR", usageSession[i], 78, 6, color(accent, 0.65f));
 
   const Session *detail = detailIndex >= 0 ? sessionFor(agent, detailIndex) : nullptr;
   if (detail) drawDetail(detail, mine);
@@ -914,12 +971,12 @@ static bool render(uint32_t now) {
     return true;
   }
   bool hint = demoActive && !linked && demoHint;
-  bool status = page >= AGENT_COUNT;  // works with no Mac too
+  bool status = page > AGENT_COUNT;  // works with no Mac too
   if (hint) drawSetupHint();
   else if (showing || status) drawPage(now);
   else drawWaiting(now);
   // The status page shows the real device, so it is not labelled as demo data.
-  if (demoActive && !linked && !hint && page < AGENT_COUNT) drawText("DEMO", 70, 19, &fonts::Font2, color(C_AMBER));
+  if (demoActive && !linked && !hint && page <= AGENT_COUNT) drawText("DEMO", 70, 19, &fonts::Font2, color(C_AMBER));
   canvas.pushSprite(0, 0);
   return true;
 }
