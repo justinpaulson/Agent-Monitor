@@ -31,24 +31,35 @@ const CLAUDE_LOGO: &str = "m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.
 const CODEX_LOGO: &str = "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z";
 
 /// (name, small label, title lines, body lines, seconds)
-const CAPTIONS: [(&str, &str, [&str; 2], [&str; 2], f32); 6] = [
+const CAPTIONS: [(&str, &str, [&str; 2], [&str; 2], f32); 7] = [
     ("Intro", "MEET", ["Agent Monitor", ""], ["A tiny desk display for", "your AI coding agents."], 3.6),
     ("Overview", "AT A GLANCE", ["Every agent,", "one screen"], ["Working, waiting and done,", "for Claude Code and Codex."], 5.0),
     ("Usage", "YOUR PLAN", ["See what", "is left"], ["Weekly and 5-hour allowance,", "draining as you use it."], 4.6),
     ("NeedsYou", "NEEDS YOU", ["Glows when", "it is your turn"], ["A slow amber glow the moment", "a session is waiting on you."], 5.0),
     ("Details", "ONE PRESS", ["The details,", "per session"], ["Time worked, tokens, files", "changed and tool calls."], 4.6),
+    ("Turn", "TURN IT", ["Tip it over.", "It follows."], ["On its side, both agents", "sit side by side."], 5.4),
     ("Outro", "SET IT UP", ["Plug in.", "Double-click."], ["Works over USB or Bluetooth.", "github.com/justinpaulson/Agent-Monitor"], 4.6),
 ];
 
 /// When each scene starts, in seconds from the start of the clip.
-fn starts() -> [f32; 7] {
-    let mut out = [0.0; 7];
-    for i in 0..6 {
+fn starts() -> [f32; 8] {
+    let mut out = [0.0; 8];
+    for i in 0..7 {
         out[i + 1] = out[i] + CAPTIONS[i].4;
     }
     out
 }
 
+/// Like `ease`, but overshoots the end a little before settling (a bounce).
+fn back_out(t: f32, start: f32, seconds: f32) -> f32 {
+    let p = clamp01((t - start) / seconds) - 1.0;
+    1.0 + 2.2 * p * p * p + 1.2 * p * p
+}
+/// 0 up to 1 and back to 0 over `seconds` from `start`.
+fn bump(t: f32, start: f32, seconds: f32) -> f32 {
+    let p = clamp01((t - start) / seconds);
+    (p * std::f32::consts::PI).sin()
+}
 fn clamp01(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
 }
@@ -64,12 +75,12 @@ fn pulse(t: f32, period: f32) -> f32 {
 
 pub struct AgentmonVideoVideo<'a> {
     pub media: &'a AgentmonVideoMedia,
-    captions: [Caption; 6],
+    captions: [Caption; 7],
 }
 
 impl<'a> AgentmonVideoVideo<'a> {
     pub fn new(media: &'a AgentmonVideoMedia) -> Self {
-        Self { media, captions: [Caption(0), Caption(1), Caption(2), Caption(3), Caption(4), Caption(5)] }
+        Self { media, captions: [Caption(0), Caption(1), Caption(2), Caption(3), Caption(4), Caption(5), Caption(6)] }
     }
 }
 
@@ -105,9 +116,18 @@ impl Video for AgentmonVideoVideo<'_> {
         let glow_color = if amber > 0.02 { AMBER } else { "#5a6cff" };
         // The device rises into place at the start and drifts a little after that.
         let rise = (1.0 - ease(t, 0.0, 0.9)) * 60.0 + (t / 7.0 * std::f32::consts::TAU).sin() * 5.0;
-        let side_pressed = [s[2], s[5]].iter().any(|b| (t - b).abs() < 0.18);
+        let side_pressed = (t - s[2]).abs() < 0.18;
         let front_pressed = (t - s[4]).abs() < 0.18;
         let _ = waiting;
+        // In the "Turn" scene the device rocks a little, as if nudged, then
+        // falls onto its side with a small bounce, and stands back up after.
+        let fall = back_out(t, s[5] + 0.75, 0.75);
+        let stand = ease(t, s[6] - 0.15, 0.7);
+        let lean = bump(t, s[5] + 0.3, 0.5);
+        let down = clamp01(fall) - stand; // 0 upright, 1 on its side
+        let angle = -7.0 * lean - 90.0 * (fall - stand);
+        let scale = 3.0 - 0.4 * down;
+        let centre_x = 610.0 - 50.0 * down;
 
         fframes::svgr!(
             <svg xmlns="http://www.w3.org/2000/svg" width={WIDTH} height={HEIGHT} viewBox="0 0 1920 1080">
@@ -119,7 +139,7 @@ impl Video for AgentmonVideoVideo<'_> {
                 </defs>
                 <rect width="1920" height="1080" fill={BG} />
                 <circle cx="610" cy="540" r="620" fill="url(#halo)" opacity={glow_opacity} />
-                <g transform={format!("translate(372 {}) scale(3)", 90.0 + rise)}>
+                <g transform={format!("translate({centre_x} {}) rotate({angle}) scale({scale}) translate(-79.5 -150)", 540.0 + rise)}>
                     <rect x="157" y="62" width="7" height="46" rx="3" fill={if side_pressed { "#8a8a98" } else { "#3a3a44" }} />
                     <rect width="159" height="300" rx="18" fill="#2a2a31" />
                     <rect x="12" y="14" width="135" height="240" rx="6" fill="#000" />
@@ -136,8 +156,11 @@ impl Video for AgentmonVideoVideo<'_> {
 
 /// What the screen shows at a moment. It dips to black for a moment at each
 /// change of page, the way the real one redraws.
-fn screen<'a>(t: f32, s: &[f32; 7]) -> Svgr<'a> {
-    let nearest = [s[2], s[3], s[4], s[5]].iter().map(|b| (t - b).abs()).fold(f32::MAX, f32::min);
+fn screen<'a>(t: f32, s: &[f32; 8]) -> Svgr<'a> {
+    // The picture turns once the device has settled on its side, and again
+    // once it is back on its feet.
+    let (turned, back) = (s[5] + 1.5, s[6] + 0.5);
+    let nearest = [s[2], s[3], s[4], s[5], turned, back].iter().map(|b| (t - b).abs()).fold(f32::MAX, f32::min);
     let opacity = clamp01(nearest / 0.16);
     let content = if t < s[2] {
         // Counts change while the overview is up, so it reads as live.
@@ -152,6 +175,10 @@ fn screen<'a>(t: f32, s: &[f32; 7]) -> Svgr<'a> {
         agent_page(t, 62.0, 45.0, AMBER, "1", "NEEDS YOU", "web-app", true, 1)
     } else if t < s[5] {
         detail_page()
+    } else if t < turned {
+        overview(t, [2, 0, 1], [1, 0, 1], 0)
+    } else if t < back {
+        overview_wide(t, [2, 0, 1], [1, 0, 1])
     } else {
         overview(t, [0, 0, 3], [0, 0, 2], 0)
     };
@@ -181,26 +208,34 @@ fn logo<'a>(path: &'static str, x: f32, y: f32, fill: &'static str) -> Svgr<'a> 
     fframes::svgr!(<path d={path} fill={fill} transform={format!("translate({x} {y}) scale(1.0833)")} />)
 }
 
-fn overview_usage<'a>(label: &'static str, left: Option<u32>, y: f32, fill: &'static str, opacity: f32) -> Svgr<'a> {
+/// A slim usage row spanning from `x` to `right`.
+fn overview_usage<'a>(label: &'static str, left: Option<u32>, x: f32, right: f32, y: f32, fill: &'static str, opacity: f32) -> Svgr<'a> {
     let pct = left.map(|v| format!("{v}%")).unwrap_or_else(|| "--".to_owned());
-    let width = (54.0 * left.unwrap_or(0) as f32 / 100.0).max(0.5);
+    let bar_x = x + 30.0;
+    let bar_width = right - bar_x - 35.0;
+    let width = (bar_width * left.unwrap_or(0) as f32 / 100.0).max(0.5);
     fframes::svgr!(<g>
-        <text x="8" y={y + 3.0} font-size="8" letter-spacing="0.5" fill={GREY}>{label}</text>
-        <rect x="38" y={y - 3.0} width="54" height="6" rx="3" fill={TRACK} />
-        <rect x="38" y={y - 3.0} width={width} height="6" rx="3" fill={fill} opacity={if left.is_some() { opacity } else { 0.0 }} />
-        <text x="127" y={y + 4.0} text-anchor="end" font-size="11" fill={LIGHT}>{pct}</text>
+        <text x={x} y={y + 3.0} font-size="8" letter-spacing="0.5" fill={GREY}>{label}</text>
+        <rect x={bar_x} y={y - 3.0} width={bar_width} height="6" rx="3" fill={TRACK} />
+        <rect x={bar_x} y={y - 3.0} width={width} height="6" rx="3" fill={fill} opacity={if left.is_some() { opacity } else { 0.0 }} />
+        <text x={right} y={y + 4.0} text-anchor="end" font-size="11" fill={LIGHT}>{pct}</text>
     </g>)
 }
 
+/// One agent's block, `width` wide with its top-left corner at (x, top).
+#[allow(clippy::too_many_arguments)]
 fn overview_agent<'a>(
-    t: f32, top: f32, path: &'static str, logo_fill: &'static str, accent: &'static str,
+    t: f32, x: f32, top: f32, width: f32, path: &'static str, logo_fill: &'static str, accent: &'static str,
     counts: [u32; 3], week: Option<u32>, session: Option<u32>,
 ) -> Svgr<'a> {
+    let inset = if width >= 130.0 { 8.0 } else { 6.0 };
+    let first = x + inset + 26.0 + 21.0;
+    let step = ((x + width - inset - 12.0 - first) / 2.0).floor();
     let cells: Vec<Svgr> = [("WORK", BLUE), ("YOU", AMBER), ("DONE", GREEN)]
         .into_iter()
         .enumerate()
         .map(|(k, (label, color))| {
-            let cx = 55 + k * 30;
+            let cx = first + k as f32 * step;
             let on = counts[k] > 0;
             fframes::svgr!(<g text-anchor="middle">
                 <text x={cx} y={top + 21.0} font-size="20" fill={if on { color } else { DIM }}>{counts[k].to_string()}</text>
@@ -209,16 +244,16 @@ fn overview_agent<'a>(
         })
         .collect();
     let glow = if counts[1] > 0 {
-        fframes::svgr!(<rect x="2.5" y={top - 3.5} width="130" height="87" rx="8" fill="none" stroke={AMBER} opacity={0.45 + 0.55 * pulse(t, 4.0)} />)
+        fframes::svgr!(<rect x={x + 2.5} y={top - 3.5} width={width - 5.0} height="87" rx="8" fill="none" stroke={AMBER} opacity={0.45 + 0.55 * pulse(t, 4.0)} />)
     } else {
         Svgr::empty()
     };
     fframes::svgr!(<g>
         {glow}
-        {logo(path, 8.0, top + 7.0, logo_fill)}
+        {logo(path, x + inset, top + 7.0, logo_fill)}
         {cells}
-        {overview_usage("WEEK", week, top + 52.0, accent, 1.0)}
-        {overview_usage("5 HR", session, top + 70.0, accent, 0.65)}
+        {overview_usage("WEEK", week, x + inset, x + width - inset, top + 52.0, accent, 1.0)}
+        {overview_usage("5 HR", session, x + inset, x + width - inset, top + 70.0, accent, 0.65)}
     </g>)
 }
 
@@ -226,9 +261,21 @@ fn overview<'a>(t: f32, claude: [u32; 3], codex: [u32; 3], page: usize) -> Svgr<
     fframes::svgr!(<g>
         <text x="8" y="24" font-size="14" fill="#ffffff">"ALL"</text>
         {battery()}
-        {overview_agent(t, 42.0, CLAUDE_LOGO, ACCENT, ACCENT, claude, Some(62), Some(45))}
-        {overview_agent(t, 136.0, CODEX_LOGO, "#ffffff", TEAL, codex, Some(78), None)}
+        {overview_agent(t, 0.0, 42.0, 135.0, CLAUDE_LOGO, ACCENT, ACCENT, claude, Some(62), Some(45))}
+        {overview_agent(t, 0.0, 136.0, 135.0, CODEX_LOGO, "#ffffff", TEAL, codex, Some(78), None)}
         {page_dots(page, claude[1] > 0)}
+    </g>)
+}
+
+/// The overview on a device lying on its side: 240 x 135, drawn turned a
+/// quarter so it reads the right way up once the device has fallen over.
+fn overview_wide<'a>(t: f32, claude: [u32; 3], codex: [u32; 3]) -> Svgr<'a> {
+    fframes::svgr!(<g transform="translate(135 0) rotate(90)">
+        <text x="8" y="24" font-size="14" fill="#ffffff">"ALL"</text>
+        <g transform="translate(105 0)">{battery()}</g>
+        {overview_agent(t, 0.0, 40.0, 120.0, CLAUDE_LOGO, ACCENT, ACCENT, claude, Some(62), Some(45))}
+        {overview_agent(t, 120.0, 40.0, 120.0, CODEX_LOGO, "#ffffff", TEAL, codex, Some(78), None)}
+        <g transform="translate(53 -103)">{page_dots(0, false)}</g>
     </g>)
 }
 
@@ -306,7 +353,7 @@ impl Scene for Caption {
         let (_, label, title, body, seconds) = CAPTIONS[self.0];
         let t = frame.seconds();
         // Everything leaves together, a little faster than it arrived.
-        let leave = if self.0 == 5 { 0.0 } else { clamp01((t - (seconds - 0.3)) / 0.25) };
+        let leave = if self.0 == 6 { 0.0 } else { clamp01((t - (seconds - 0.3)) / 0.25) };
         let line = |start: f32, y: f32, size: u32, fill: &'static str, spacing: f32, text: &'static str| -> Svgr<'a> {
             let p = ease(t, start, 0.55);
             fframes::svgr!(<text x="990" y={y + (1.0 - p) * 46.0} opacity={p * (1.0 - leave)} font-family={FONT}
